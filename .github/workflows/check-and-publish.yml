@@ -28,17 +28,22 @@ jobs:
         run: pip install playwright && python -m playwright install --with-deps chromium
       - name: Check the site
         run: python tests/site-check.py
-  publish:
+  package:
     needs: check
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
           path: .
+  publish:
+    # a separate job, so the uploaded site is always findable when this starts
+    needs: package
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
