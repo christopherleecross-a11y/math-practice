@@ -36737,6 +36737,37 @@ function readAloudBtn(q) {
   return b;
 }
 // teacher: the Accommodations card on Classes & roster
+// ---- paste a list of accommodations (one student per line: "Name: Desmos, Help, Shorter 3/4, Extra time x1.5, Late +2") ----
+const ACC_WORDS = [
+  [/(\d)\s*(?:extra\s*)?tries|tries?\s*\+?\s*(\d)/, (m) => ['retries', Math.min(3, +(m[1] || m[2]))]],
+  [/(\d)\s*(?:extra\s*)?attempts?|attempts?\s*\+?\s*(\d)|redo/, (m) => ['attempts', Math.min(3, +(m[1] || m[2] || 1))]],
+  [/3\s*(answer\s*)?choices|three\s*choices/, () => ['three', true]],
+  [/read|speech/, () => ['read', true]], [/larger|big\s*text/, () => ['big', true]], [/font/, () => ['font', true]], [/spac/, () => ['spacing', true]],
+  [/dark/, () => ['dark', true]], [/help|steps/, () => ['help', true]], [/desmos|calculator/, () => ['desmos', true]], [/break/, () => ['breaks', true]],
+  [/time\D*(1\.5|2)|(1\.5|2)\s*x\s*time/, (m) => ['time', +(m[1] || m[2])]],
+  [/short\D*(3\/4|¾|75|2\/3|⅔|67|1\/2|½|half|50)/, (m) => ['short', /3\/4|¾|75/.test(m[1]) ? 75 : /2\/3|⅔|67/.test(m[1]) ? 67 : 50]],
+  [/late\D*(\d)|(\d)\s*days?/, (m) => ['late', Math.min(7, +(m[1] || m[2]))]],
+];
+function accParseLine(line) {
+  const m = String(line).match(/^\s*([^:|\t]+?)\s*[:|\t]\s*(.*)$/); if (!m) return null;
+  const acc = {}, bad = [];
+  m[2].split(/[,;]/).map((x) => x.trim()).filter(Boolean).forEach((w) => {
+    const lw = w.toLowerCase().replace(/×/g, 'x'); let hit = false;
+    for (const [re, f] of ACC_WORDS) { const mm = lw.match(re); if (mm) { const [k, v] = f(mm); acc[k] = v; hit = true; break; } }
+    if (!hit) bad.push(w);
+  });
+  return { name: m[1], acc, bad };
+}
+// The roster's name can be shorter than the legal name on an IEP ("Justin Cassidy" for "Justin Cassidy II"): match the first name and any later word as the last name.
+function accMatch(name, roster) {
+  const w = String(name).toLowerCase().split(/[\s\-]+/).map((x) => x.replace(/[^a-z]/g, '')).filter(Boolean);
+  const words = (r) => String(r.full).toLowerCase().split(/[\s\-]+/).map((x) => x.replace(/[^a-z]/g, '')).filter(Boolean);
+  let hit = roster.filter((r) => norm(r.full) === norm(name));
+  if (!hit.length) hit = roster.filter((r) => { const v = words(r); return v.length > 1 && v[0] === w[0] && w.slice(1).includes(v[v.length - 1]); });
+  if (!hit.length) { const byLast = roster.filter((r) => { const v = words(r); return v.length > 1 && w.slice(1).includes(v[v.length - 1]); }); if (byLast.length && new Set(byLast.map((r) => norm(r.full))).size === 1) hit = byLast; }
+  return hit;
+}
+
 function accCard(roster, card, th, td, note) {
   const out = el('div', {}), list = el('div', {}), perSel = el('select', { style: 'width:auto' }), sum = el('div', { class: 'small', style: 'margin:6px 0' });
   let ACC = [];
@@ -36778,9 +36809,43 @@ function accCard(roster, card, th, td, note) {
     list.append(el('div', { style: 'overflow-x:auto' }, tb));
   };
   perSel.onchange = draw;
+  const imp = el('div', { style: 'display:none;margin:8px 0;padding:10px;border:1px solid var(--line, #ddd);border-radius:8px' });
+  const impBtn = el('button', { class: 'btn secondary', type: 'button', style: 'margin-top:0' }, '📥 Paste a list');
+  impBtn.onclick = () => {
+    imp.style.display = imp.style.display === 'none' ? '' : 'none'; if (imp.childNodes.length) return;
+    const ta = el('textarea', { rows: '8', style: 'width:100%;font-family:inherit', placeholder: 'Justin Cassidy II: Desmos, Help, Shorter 3/4, Extra time x1.5, Late +2, Breaks\nKasen Scott: Desmos, Shorter 1/2, Late +3' });
+    const pv = el('div', { class: 'small', style: 'margin-top:8px' }), go = el('button', { class: 'btn', type: 'button', disabled: '', style: 'margin-top:0' }, 'Save');
+    let plan = [];
+    const preview = () => {
+      plan = []; pv.innerHTML = '';
+      const t = el('table', { style: 'border-collapse:collapse;font-size:13px' }, th('Line', 'Student found', 'Will set'));
+      ta.value.split(/\n/).filter((x) => x.trim()).forEach((line) => {
+        const p = accParseLine(line);
+        if (!p) { t.append(el('tr', {}, td(line), td(el('span', { style: 'color:#c0392b' }, 'Needs a colon after the name')), td(''))); return; }
+        const hit = accMatch(p.name, roster);
+        hit.forEach((r) => plan.push({ r, acc: p.acc }));
+        t.append(el('tr', {}, td(p.name),
+          td(hit.length ? hit.map((r) => `${r.full} (${r.period})`).join('; ') : el('span', { style: 'color:#c0392b' }, 'Not on your roster: type the name the way the roster has it')),
+          td(desc(p.acc) + (p.bad.length ? ` ⚠ didn’t understand: ${p.bad.join(', ')}` : ''))));
+      });
+      pv.append(t); go.textContent = `Save ${plan.length} student${plan.length === 1 ? '' : 's'}`; if (plan.length) go.removeAttribute('disabled'); else go.setAttribute('disabled', '');
+    };
+    ta.addEventListener('input', () => { clearTimeout(ta._t); ta._t = setTimeout(preview, 300); });
+    go.onclick = async () => {
+      go.setAttribute('disabled', ''); let ok = 0, bad = 0;
+      for (const { r, acc } of plan) {
+        const a = { ...accOf(r), ...acc }; go.textContent = `Saving ${ok + bad + 1} of ${plan.length}…`;
+        let g; try { g = await setupPost('accSave', { id: r.id, period: r.period, name: r.full, acc: a }); } catch { g = { ok: false }; }
+        if (g && g.ok) { ok++; ACC = ACC.filter((x) => !((x.id && x.id === r.id) || (!x.id && x.period === r.period && norm(x.name) === norm(r.full)))); if (Object.keys(g.acc || {}).length) ACC.push({ id: r.id, period: r.period, name: r.full, acc: g.acc }); } else bad++;
+      }
+      go.textContent = bad ? `Saved ${ok}; ${bad} didn’t save (try again)` : `✓ Saved ${ok}`; if (bad) go.removeAttribute('disabled');
+      draw(); drawSum();
+    };
+    imp.append(el('p', { class: 'small', style: 'margin:0 0 6px' }, 'One student per line: the name, a colon, then what they get, separated by commas. Words it knows: Extra tries +1, Extra attempts +1, 3 choices, Read aloud, Larger text, Easy-read font, More space, Dark mode, Help, Desmos, Breaks, Extra time x1.5 (or x2), Shorter 3/4 (or 2/3 or 1/2), Late +2 (1 to 7 days). Saving adds these to what each student already has; it never turns anything off.'), ta, pv, el('div', { style: 'margin-top:8px' }, go));
+  };
   const box = card('🧩 Accommodations (IEP / 504)',
     el('p', { class: 'small', style: 'margin:0 0 8px' }, 'Set these once for a student, and they apply to every assignment that student opens, on any Chromebook. Extra tries and attempts are added to what each assignment allows. 3 choices takes out one wrong answer on multiple-choice questions. Changes save as you click and take effect the next time the student opens an assignment. Students see only their own settings, never the note or the late days.'),
-    el('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, perSel), sum, out, list);
+    el('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, perSel, impBtn), imp, sum, out, list);
   setupPost('accList').then((g) => {
     if (!g || !g.ok) { note(out, false, /unknown/i.test((g && g.error) || '') ? 'Your Sheet’s script hasn’t picked up accommodations yet. It updates itself within about 10 minutes (or use Check for updates on the dashboard).' : (g && g.error) || 'Couldn’t read accommodations.'); }
     else ACC = g.acc || [];
@@ -43060,6 +43125,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-11-30', text: 'New 📥 Paste a list button in the 🧩 Accommodations box on Classes & roster: paste one student per line (like “Kasen Scott: Desmos, Shorter 1/2, Late +3”), check the preview, and click Save to set a whole class’s accommodations at once. It adds to what students already have and never turns anything off.' },
   { date: '2026-11-30', text: 'Three new accommodations in the 🧩 Accommodations box on Classes & roster: Extra time on timed assignments (×1.5 or ×2), Shorter assignments (¾, ⅔, or ½ of the regular questions, picked the same way each time and graded out of the ones the student gets), and Extra days before it counts late (+1 to +7 days on your results dashboard only; the student never sees it). Your Sheet’s script updates itself to save them within about 10 minutes.' },
   { date: '2026-11-30', text: 'Earbuds at school: on the school network, the voice in the 🎬 videos and 🔊 Read aloud starts off. When a student turns it on, the site asks them to plug in earbuds or headphones first (once per visit). At home it plays as usual, so a student who is out sick can still hear it. Teachers (after the PIN) are never asked.' },
   { date: '2026-11-28', text: 'Interactives: graphs where the x and y units should match (like Classifying quadrilaterals in Geometry 7.4, circles, the unit circle, and inverse functions) were slightly stretched in one direction. They now use exactly the same scale both ways, so squares look square and circles look round.' },
@@ -43225,7 +43291,7 @@ function helpScreen(open) {
         ['Nicknames: if a student types a different name than Classroom has (Mike for Michael), add it so their scores still match.'],
         [B('Change your dashboard password'), ' in ', B('🔑 Settings'), ' at the bottom of this tab. Other computers will ask for the new one.'],
         [B('🤖 AI mistake help'), ': in ', B('🔑 Settings'), ' at the bottom, paste your Anthropic API key (from platform.claude.com, Get API key) under AI key, then check ', B('Turn on mistake help'), ', pick the helps per student per day, and set the monthly budget. It shows what’s been spent this month; when the budget is used up, the button stops until next month. Turn it on or off for each assignment with the AI mistake help box under Homework help.'],
-        [B('Accommodations (IEP / 504)'), ': in the 🧩 Accommodations box, pick the period and check what each student gets: extra tries on each question, extra attempts, 3 answer choices instead of 4, a 🔊 Read aloud button, larger text, an easy-read font, more space between lines, dark mode, Homework help always on, the Desmos calculator always on, breaks (leaving full screen never locks the assignment), extra time on timed assignments (×1.5 or ×2), shorter assignments (¾, ⅔, or ½ of the regular questions, graded out of the ones they get), or extra days before it counts late. It saves as you click and applies to every assignment that student opens, on any Chromebook. The note and the late days are only for you: extra late days just keep that student’s rows from turning red on your results dashboard until that many days after the due date; the student never sees them.'])]],
+        [B('Accommodations (IEP / 504)'), ': in the 🧩 Accommodations box, pick the period and check what each student gets: extra tries on each question, extra attempts, 3 answer choices instead of 4, a 🔊 Read aloud button, larger text, an easy-read font, more space between lines, dark mode, Homework help always on, the Desmos calculator always on, breaks (leaving full screen never locks the assignment), extra time on timed assignments (×1.5 or ×2), shorter assignments (¾, ⅔, or ½ of the regular questions, graded out of the ones they get), or extra days before it counts late. It saves as you click and applies to every assignment that student opens, on any Chromebook. To set many students at once, click 📥 Paste a list and paste one student per line, like “Justin Cassidy II: Desmos, Help, Shorter 3/4, Extra time x1.5, Late +2”; it finds each student on your roster (a middle name or “II” is fine), shows what it will set, and adds it when you click Save. The note and the late days are only for you: extra late days just keep that student’s rows from turning red on your results dashboard until that many days after the due date; the student never sees them.'])]],
     ['crossword', `${hasLessons ? 11 : 10}. Vocabulary crossword`, [
       P('Open it with the ', B('Crossword'), ' tab. Its own tabs:'),
       OL([B('Make a puzzle'), ': pick a word list and difficulty, then ', B('Build puzzle'), '. Under More options you can give everyone a word bank or set a time limit.'],
