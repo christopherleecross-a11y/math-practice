@@ -88,7 +88,7 @@
  * Without the password the script returns nothing, so students can't see anyone's scores. After 10 wrong
  * passwords in 15 minutes it stops answering for 15 minutes. This Sheet still stores everything.
  */
-var SCRIPT_BUILD = '2026-11-26.2'; // which copy this is (Check for updates now shows it)
+var SCRIPT_BUILD = '2026-11-30.1'; // which copy this is (Check for updates now shows it)
 
 
 // Each subject gets its own tab (Geometry, Pre-Calculus, ACT Prep). Created automatically.
@@ -1565,7 +1565,8 @@ function dashboard_(d) {
       if (last >= since) visits.push({ key: String(r[0]), lesson: String(r[1]), period: String(r[2]), name: String(r[3]), first: first || last, last: last, times: Number(r[6]) || 1, how: String(r[7] || '') });
     });
   }
-  return { ok: true, v: 10, visits: visits, results: results, progress: progress, posted: posted, roster: roster, dues: dues, now: Date.now() };
+  let lateDays = {}; try { accRows_().forEach(function (r) { const a = accClean_(r.acc); if (a.late) { if (r.id) lateDays['id:' + r.id] = a.late; lateDays[r.period + '\n' + normName_(r.name)] = a.late; } }); } catch (e) {}
+  return { ok: true, v: 10, visits: visits, results: results, progress: progress, posted: posted, roster: roster, dues: dues, lateDays: lateDays, now: Date.now() };
 }
 // Due dates of assignments posted to Classroom from this Sheet: { "<assignment key>\n<period>": due time in ms }.
 // Postings made before this version have no Due cell yet: those are looked up in Classroom once (a few per load) and saved.
@@ -1963,6 +1964,9 @@ function accClean_(a) {
   if (n(a.retries, 5)) out.retries = n(a.retries, 5);
   if (n(a.attempts, 5)) out.attempts = n(a.attempts, 5);
   ['three', 'read', 'big', 'font', 'spacing', 'dark', 'help', 'desmos', 'breaks'].forEach(function (k) { if (a[k]) out[k] = true; });
+  if ([1.5, 2].indexOf(Number(a.time)) >= 0) out.time = Number(a.time); // extra time on timed assignments (×1.5 or ×2)
+  if ([50, 67, 75].indexOf(Number(a.short)) >= 0) out.short = Number(a.short); // shorter assignments: this percent of the questions
+  if (n(a.late, 7)) out.late = n(a.late, 7); // extra days before work counts late (the teacher's dashboard only)
   if (a.note) out.note = String(a.note).slice(0, 200);
   return out;
 }
@@ -1990,7 +1994,7 @@ function myAcc_(d) {
     const ro = rosterRows_().filter(function (r) { return r.period === per && (normName_(r.full) === t || String(r.aliases || '').split(',').some(function (x) { return normName_(x) === t && t; })); })[0];
     hit = rows.filter(function (r) { return (ro && r.id === ro.id) || (r.period === per && normName_(r.name) === t); })[0];
   }
-  const a = hit ? accClean_(hit.acc) : {}; delete a.note; // the teacher's note stays private
+  const a = hit ? accClean_(hit.acc) : {}; delete a.note; delete a.late; // the teacher's note and late-day grace stay private
   return { ok: true, acc: a, ai: aiHelpReady_(), prefs: readPrefsGet_(d) };
 }
 
