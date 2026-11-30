@@ -88,7 +88,7 @@
  * Without the password the script returns nothing, so students can't see anyone's scores. After 10 wrong
  * passwords in 15 minutes it stops answering for 15 minutes. This Sheet still stores everything.
  */
-var SCRIPT_BUILD = '2026-11-30.1'; // which copy this is (Check for updates now shows it)
+var SCRIPT_BUILD = '2026-11-30.2'; // which copy this is (Check for updates now shows it)
 
 
 // Each subject gets its own tab (Geometry, Pre-Calculus, ACT Prep). Created automatically.
@@ -1973,10 +1973,10 @@ function accClean_(a) {
 function accSave_(d) {
   const sh = accSheet_(), id = String(d.id || ''), period = String(d.period || '').slice(0, 20), name = String(d.name || '').slice(0, 120), acc = accClean_(d.acc);
   if (!id && !name) return { ok: false, error: 'No student.' };
+  const empty = !Object.keys(acc).filter(function (k) { return k !== 'note'; }).length;
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     const hit = accRows_().filter(function (r) { return (id && r.id === id) || (!id && r.period === period && normName_(r.name) === normName_(name)); })[0];
-    const empty = !Object.keys(acc).filter(function (k) { return k !== 'note'; }).length;
     if (hit && empty) sh.deleteRow(hit.row);
     else if (hit) sh.getRange(hit.row, 1, 1, 5).setValues([[id, period, name, JSON.stringify(acc), new Date()]]);
     else if (!empty) sh.appendRow([id, period, name, JSON.stringify(acc), new Date()]);
