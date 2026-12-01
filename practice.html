@@ -252,6 +252,7 @@
   .pbtn { font: 600 16px system-ui, sans-serif; padding: 10px 14px; border-radius: 8px; border: 1px solid #692b31; background: #fff; color: #692b31; }
   .pbtn.on { background: #1f5fa8; color: #fff; }
   .pbtn.warn { background: #b03a2e; border-color: #b03a2e; color: #fff; }
+  .btn.warn { background: #b03a2e; border-color: #b03a2e; color: #fff; }
   .pad-tm { display: inline-flex; gap: 6px; align-items: center; }
   .pad-tm-time { font: 700 22px system-ui, sans-serif; min-width: 3.4em; text-align: center; font-variant-numeric: tabular-nums; }
   .pad-tm-time.low { color: #b06f00; } .pad-tm-time.done { color: #b03a2e; }
@@ -43155,6 +43156,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-01', text: 'Build an assignment has a 🆕 New assignment button at the top. Tap it (twice, if there’s something in the builder) to clear the questions, title, and settings and start fresh. Assignments you already made and their links don’t change.' },
   { date: '2026-12-01', text: 'The ✎ Draw and ✎ Write tools on assignment questions now have a 🧽 Eraser: tap it, then drag over any line to erase just that line (Undo brings it back). Tap a pen color to go back to drawing.' },
   { date: '2026-12-01', text: 'Assignments no longer show the faint student name, period, and date repeated behind the questions, so the questions look cleaner.' },
   { date: '2026-12-01', text: 'Crossword fix: a few chapter vocabulary crosswords had answers that lost their numbers or symbols when they were turned into letters, so they couldn’t be solved from the clue (like “GAXHK” for g(x) = a|x − h| + k, “BAC” for b² − 4ac > 0, “TRIANGLE” for 45°-45°-90° triangle, and “RULE” for the 68-95-99.7 rule). Those answers are now real words: VERTEX FORM, TWO REAL SOLUTIONS, ISOSCELES RIGHT, EMPIRICAL RULE, FACTORING, DOMAIN OF A COMPOSITION, FACTORIAL, PARTIAL SUM, TWO PI, and LIMACON, with clues that lead to them. A crossword link you already posted for one of these chapters still opens, but make a new link if it used one of these words.', subjects: ['geometry', 'algebra1', 'algebra2', 'precalc'] },
@@ -43280,7 +43282,7 @@ function helpScreen(open) {
       el('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0' }, secSel, copyBtn(secLink, 'Copy student link')), secOut,
       P('Post that link in the period’s Google Classroom class. Each student gets their own numbers, and their best score goes to your gradebook.')]],
     ['build', '3. Build your own assignment (quizzes, reviews, tests)', [
-      OL([B('Build an assignment'), ' tab. Type a title and pick the subject (that’s the gradebook tab the scores go to).'],
+      OL([B('Build an assignment'), ' tab. To start from a clean slate, tap 🆕 New assignment at the top (it clears the builder; assignments you already made don’t change). Type a title and pick the subject (that’s the gradebook tab the scores go to).'],
         ['Open a chapter, then a section, and type how many of each question type you want. ', B('Preview'), ' shows a sample. ', B('★ Bonus'), ' adds extra-credit questions at the end. Under each question type, ', B('📋 OAS'), ' shows its Oklahoma Academic Standards objective; click it (or point at it) to read the objective’s wording.'],
         [B('✏️ Write a question'), ' (above the list): your own question, as multiple choice, a typed number, a typed expression (any equal form counts), or typed words, with an optional picture and solution. For new numbers for each student, give letters a range (a from 6 to 12) and write {a} in the question; {= a*b} or {= sqrt(a^2+b^2)} puts in a worked-out value. Preview it, Save it, and it shows in the section you picked (or under ✏️ My questions) with a ✏️ Edit button. Add it to assignments like any other question.'],
         [B('Find a topic: '), 'type it in the search box above the list of question types (for example, “vertical and horizontal lines” or “9.4”). Only the matching question types show; clear the box to see everything again.'],
@@ -44277,6 +44279,19 @@ function builder() {
         el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' }, editIn, el('button', { class: 'btn secondary', type: 'button', style: 'margin-top:0', onclick: loadEdit }, 'Load link')), editMsg);
   const syncCard = el('div', { class: 'card', style: 'display:none;border-left:4px solid var(--accent, #692b31)' });
   const copyCard = saved.copied && !saved.editId ? el('div', { class: 'card', style: 'border-left:4px solid var(--accent, #692b31)' }, el('strong', {}, `Your copy of “${saved.title || 'Custom Practice'}”`), el('p', { class: 'small', style: 'margin-bottom:0' }, saved.note)) : '';
+  // 🆕 New assignment: empty the builder and start over (keeps the subject). Assignments already made are not touched.
+  let newArmed = null;
+  const newBtn = el('button', { class: 'btn', type: 'button', style: 'margin-top:0' }, '🆕 New assignment');
+  newBtn.addEventListener('click', () => {
+    const cur = store.get(TK('builder:last')) || {};
+    if (!draftBlank(cur) && !newArmed) { newBtn.textContent = 'Tap again to clear the builder'; newBtn.classList.add('warn'); newArmed = setTimeout(() => { newArmed = null; newBtn.textContent = '🆕 New assignment'; newBtn.classList.remove('warn'); }, 4000); return; }
+    clearTimeout(newArmed); newArmed = null;
+    const blank = { subject: cur.subject || subjSel.value, t: Date.now() };
+    store.set(TK('builder:last'), blank); store.set(TK('builder:sentSig'), draftSig(blank)); queueDraft(blank);
+    builder(); window.scrollTo(0, 0);
+  });
+  app.append(el('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 12px' }, newBtn,
+    el('span', { class: 'small' }, 'Clears the questions, title, and settings here so you can start fresh. Assignments you already made (and their links) don’t change.')));
   app.append(syncCard, copyCard, editCard);
   const showSync = () => {
     syncCard.innerHTML = ''; syncCard.style.display = 'none';
