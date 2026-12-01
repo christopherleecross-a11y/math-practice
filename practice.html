@@ -51,6 +51,8 @@
   .drawbar button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
   .drawbar .dot { width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px var(--line); }
   .drawbar .dot.picked { box-shadow: 0 0 0 2px var(--ink); }
+  .drawbar .dot.dim { opacity: .45; }
+  canvas.layer.erasing { cursor: cell; }
   .drawbar .tools { display: none; gap: 8px; align-items: center; }
   .checkbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
   .checkbtn { margin: 0; padding: 8px 18px; }
@@ -37446,41 +37448,69 @@ function drawable(cv, key, { label = 'Draw', startOn = false, readOnly = false }
   const redraw = () => { ctx.clearRect(0, 0, W, H); paintStrokes(ctx, strokes, W, H); };
   redraw();
   if (readOnly) return el('div', {}, wrap);
-  let cur = null;
+  let cur = null, erasing = null, eraser = false;
+  const hist = []; // what Undo takes back: a stroke drawn, or the strokes one swipe of the eraser removed
   const pos = (e) => { const b = layer.getBoundingClientRect(); return [Math.round(((e.clientX - b.left) / b.width) * 1000) / 1000, Math.round(((e.clientY - b.top) / b.height) * 1000) / 1000]; };
+  // the eraser takes out any line it touches (about a fingertip wide)
+  const rub = (e) => {
+    const b = layer.getBoundingClientRect(), px = e.clientX - b.left, py = e.clientY - b.top, sx = b.width, sy = b.height, r = 12;
+    const near = (st) => st.p.some(([x, y], n) => {
+      const ax = x * sx, ay = y * sy; if (!n) return Math.hypot(px - ax, py - ay) <= r;
+      const bx = st.p[n - 1][0] * sx, by = st.p[n - 1][1] * sy, dx = ax - bx, dy = ay - by, L = dx * dx + dy * dy;
+      const t = L ? Math.max(0, Math.min(1, ((px - bx) * dx + (py - by) * dy) / L)) : 0;
+      return Math.hypot(px - (bx + t * dx), py - (by + t * dy)) <= r;
+    });
+    let hit = false;
+    for (let k = strokes.length - 1; k >= 0; k--) if (near(strokes[k])) { strokes.splice(k, 1); hit = true; }
+    if (hit) { erasing.hit = true; redraw(); }
+  };
   layer.addEventListener('pointerdown', (e) => {
     if (!state.drawOn[key]) return;
     e.preventDefault(); layer.setPointerCapture(e.pointerId);
+    if (eraser) { erasing = { before: strokes.slice(), hit: false }; rub(e); return; }
     cur = { c: penColor, p: [pos(e)] }; strokes.push(cur); redraw();
   });
   layer.addEventListener('pointermove', (e) => {
+    if (erasing) { e.preventDefault(); rub(e); return; }
     if (!cur) return;
     e.preventDefault();
     const p = pos(e), last = cur.p[cur.p.length - 1];
     if (Math.abs(p[0] - last[0]) + Math.abs(p[1] - last[1]) > 0.003) { cur.p.push(p); redraw(); }
   });
-  const end = () => { if (cur) { cur = null; saveDrawings(); } };
+  const end = () => {
+    if (erasing) { if (erasing.hit) { hist.push({ before: erasing.before }); saveDrawings(); } erasing = null; }
+    if (cur) { hist.push({ add: cur }); cur = null; saveDrawings(); }
+  };
   layer.addEventListener('pointerup', end); layer.addEventListener('pointercancel', end);
 
   const bar = el('div', { class: 'drawbar' });
   const toggle = el('button', { type: 'button' });
   const dots = PENS.map(([c, name]) => {
     const d = el('button', { type: 'button', class: 'dot', title: name, 'aria-label': name, style: `background:${c}` });
-    d.addEventListener('click', () => { penColor = c; app.querySelectorAll('.drawbar .dot').forEach((x) => x.classList.toggle('picked', x.style.background === d.style.background)); });
+    d.addEventListener('click', () => { penColor = c; setEraser(false); app.querySelectorAll('.drawbar .dot').forEach((x) => x.classList.toggle('picked', x.style.background === d.style.background)); });
     if (c === penColor) d.classList.add('picked');
     return d;
   });
+  const erB = el('button', { type: 'button', title: 'Eraser: drag over a line to erase it' }, '🧽 Eraser');
+  const setEraser = (on) => { eraser = on; erB.classList.toggle('active', on); layer.classList.toggle('erasing', on); bar.querySelectorAll('.dot').forEach((x) => x.classList.toggle('dim', on)); };
+  erB.addEventListener('click', () => setEraser(!eraser));
   const undo = el('button', { type: 'button' }, 'Undo');
-  undo.addEventListener('click', () => { strokes.pop(); redraw(); saveDrawings(); });
+  undo.addEventListener('click', () => {
+    const h = hist.pop();
+    if (h && h.before) strokes.splice(0, strokes.length, ...h.before); // put erased lines back
+    else if (h && h.add) { const k = strokes.lastIndexOf(h.add); if (k >= 0) strokes.splice(k, 1); }
+    else strokes.pop(); // a line saved from before this page opened
+    redraw(); saveDrawings();
+  });
   const clear = el('button', { type: 'button' }, 'Clear');
-  clear.addEventListener('click', () => { strokes.length = 0; redraw(); saveDrawings(); });
+  clear.addEventListener('click', () => { if (strokes.length) hist.push({ before: strokes.slice() }); strokes.length = 0; redraw(); saveDrawings(); });
   const setOn = (on) => {
     state.drawOn[key] = on;
     wrap.classList.toggle('on', on); bar.classList.toggle('on', on); toggle.classList.toggle('active', on);
     toggle.textContent = on ? '✓ Done' : `✎ ${label}`;
   };
   toggle.addEventListener('click', () => setOn(!state.drawOn[key]));
-  bar.append(toggle, el('span', { class: 'tools' }, ...dots, undo, clear));
+  bar.append(toggle, el('span', { class: 'tools' }, ...dots, erB, undo, clear));
   if (state.drawOn[key] === undefined) state.drawOn[key] = startOn;
   setOn(!!state.drawOn[key]);
   return el('div', {}, wrap, bar);
@@ -43125,6 +43155,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-01', text: 'The ✎ Draw and ✎ Write tools on assignment questions now have a 🧽 Eraser: tap it, then drag over any line to erase just that line (Undo brings it back). Tap a pen color to go back to drawing.' },
   { date: '2026-12-01', text: 'Assignments no longer show the faint student name, period, and date repeated behind the questions, so the questions look cleaner.' },
   { date: '2026-12-01', text: 'Crossword fix: a few chapter vocabulary crosswords had answers that lost their numbers or symbols when they were turned into letters, so they couldn’t be solved from the clue (like “GAXHK” for g(x) = a|x − h| + k, “BAC” for b² − 4ac > 0, “TRIANGLE” for 45°-45°-90° triangle, and “RULE” for the 68-95-99.7 rule). Those answers are now real words: VERTEX FORM, TWO REAL SOLUTIONS, ISOSCELES RIGHT, EMPIRICAL RULE, FACTORING, DOMAIN OF A COMPOSITION, FACTORIAL, PARTIAL SUM, TWO PI, and LIMACON, with clues that lead to them. A crossword link you already posted for one of these chapters still opens, but make a new link if it used one of these words.', subjects: ['geometry', 'algebra1', 'algebra2', 'precalc'] },
   { date: '2026-11-30', text: 'New 📥 Paste a list button in the 🧩 Accommodations box on Classes & roster: paste one student per line (like “Kasen Scott: Desmos, Shorter 1/2, Late +3”), check the preview, and click Save to set a whole class’s accommodations at once. It adds to what students already have and never turns anything off.' },
