@@ -7885,7 +7885,7 @@ TEMPLATES.trigDoubleValues = (r) => {
       frStem: `Given ${u.given}, find the exact values of sin 2u, cos 2u, and tan 2u.`,
       fr: multiExactFR(['sin 2u =', 'cos 2u =', 'tan 2u ='], vals),
       _check: { ang: u.ang, vals, ask },
-      solution: `From the quadrant and a reference triangle: sin u = ${fText(u.sin)}, cos u = ${fText(u.cos)}.\nsin 2u = 2 sin u cos u = 2(${fText(u.sin)})(${fText(u.cos)}) = ${fText(S2)}\ncos 2u = cos² u − sin² u = ${fText(C2)}\ntan 2u = sin 2u/cos 2u = ${fText(T2)}`,
+      solution: `From the quadrant and a reference triangle: sin u = ${fText(u.sin)}, cos u = ${fText(u.cos)}.\nsin 2u = 2 sin u cos u = 2(${fText(u.sin)})(${fText(u.cos)}) = ${fText(S2)}\ncos 2u = cos² u − sin² u = ${fText(C2)}\ntan u = (sin u)/(cos u) = ${fText(u.tan)}, so tan 2u = (2 tan u)/(1 − tan² u) = (2(${fText(u.tan)}))/(1 − ${fText(fMul(u.tan, u.tan))}) = ${fText(T2)}`,
     };
   }
 };
@@ -9638,7 +9638,7 @@ function mParse(src) {
     if (t.t === 'int') { k++; return { k: 'int', lo: t.lo, hi: t.hi }; }
     if (t.t === 'sum') { k++; return { k: 'sum', lo: t.lo, hi: t.hi }; }
     if (t.t === '(') { k++; const e = expr(); if (!is(')') || (toks[k].br || false) !== (t.br || false)) fail(); const sup = toks[k].s; k++; return { k: 'par', c: e, sup, br: t.br }; }
-    if (t.t === 'fn') { k++; const a = prim(); return { k: 'row', fn: true, c: [{ k: 't', s: t.s }, { k: 'sp' }, a] }; }
+    if (t.t === 'fn') { k++; let a = prim(); if (a.k === 't') while (k < toks.length && toks[k].t === 'a' && !toks[k].dif && !/^_/.test(toks[k].s) && !/[⁰¹²³⁴⁵⁶⁷⁸⁹°]$/.test(a.s)) { a = { k: 't', s: a.s + toks[k].s }; k++; } return { k: 'row', fn: true, c: [{ k: 't', s: t.s }, { k: 'sp' }, a] }; } // "sin 2u": the argument is 2u
     if (t.t === '√') { k++; const a = prim(); return { k: 'sqrt', c: mStrip(a) }; } // the bar covers the whole radicand
     fail();
   }
@@ -9815,7 +9815,8 @@ function autoMath(text) {
       else if (t[i] === '/' && t[i - 1] === ' ' && t[i + 1] === ' ' && t[i - 2] === ')' && t[i + 2] === '(') { // "(…) / (…)"
         const a = amLeft(t, i - 1), b = amRight(t, i + 2); if (a >= 0 && b > i + 2) { spans.push([a, b]); wrapDen(i + 2, b); }
       } else if (t[i] === '/' && t[i - 1] !== ' ' && t[i + 1] !== ' ' && t[i + 1] !== '/' && t[i - 1] !== '/') {
-        const a = amLeft(t, i), b = amRight(t, i + 1);
+        let a = amLeft(t, i); const b = amRight(t, i + 1);
+        if (a > 0 && /^(sin|cos|tan|csc|sec|cot)\b/.test(t.slice(i + 1))) { const fm = /(sin|cos|tan|csc|sec|cot)[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]* $/.exec(t.slice(0, a)); if (fm) a -= fm[0].length; } // "sin 2u/cos 2u" is (sin 2u)/(cos 2u)
         if (a >= 0 && b > i + 1 && t[a - 1] !== '/' && t[b] !== '/') { spans.push([a, b]); wrapDen(i + 1, b); } // not a date like 10/30/2026
       }
     }
