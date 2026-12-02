@@ -326,7 +326,7 @@ tr.dash-late td strong { color: #b42318; }
   html.rd-space #app { line-height: 1.85; letter-spacing: .02em; word-spacing: .08em; } html.rd-space #app p, html.rd-space #app .stem { margin-bottom: .9em; }
   html.rd-dark { filter: invert(1) hue-rotate(180deg); background: #fff; } html.rd-dark img, html.rd-dark video, html.rd-dark iframe { filter: invert(1) hue-rotate(180deg); } /* photos and videos look normal; drawn figures turn light-on-dark with the page */
 </style>
-<script src="sylogist.js"></script>
+<script src="sylogist.js?v=2"></script>
 </head>
 <body>
 <div class="school"><img class="school-logo" src="atoka-logo.png" alt="Atoka Public Schools"><span class="school-sub">Mathematics</span></div>
@@ -39590,7 +39590,13 @@ function dashAssignment(a) {
       const zero = missing.length ? confirm(`${missing.length} student${missing.length === 1 ? ' hasn’t' : 's haven’t'} turned it in${DASH.period ? '' : ' (in all periods)'}.\n\nOK = put 0 for them in Sylogist\nCancel = leave their boxes blank`) : false;
       const ok = await SYLOGIST.copy([...best.map((r) => ({ name: r.name, score: 100 * r.pct })), ...missing.map((n) => ({ name: n, score: zero ? 0 : '' }))], `${a.title}${DASH.period ? ' · ' + DASH.period + ' period' : ''}`);
       const b = e.target, t = b.textContent; b.textContent = ok ? '✓ Copied — now use Fill Sylogist' : 'Couldn’t copy'; setTimeout(() => (b.textContent = t), 4000);
-    } }, '📋 Copy for Sylogist') : ''));
+    } }, '📋 Copy for Sylogist') : '',
+    (best.length || notStarted.length) && window.SYLOGIST && SYLOGIST.orderPanel ? el('button', { class: 'btn secondary', style: 'margin-top:0;padding:7px 14px', title: 'For a computer where the Fill Sylogist bookmark doesn’t work: the scores in gradebook order to type in', onclick: (e) => {
+      const old = scard.querySelector('.sylo-order'); if (old) { old.remove(); return; }
+      const rows = [...best.map((r) => ({ name: r.name, score: 100 * r.pct })), ...wip.map((p) => ({ name: p.name, score: '' })), ...lost.map((p) => ({ name: p.name, score: '' })), ...notStarted.map((s) => ({ name: s.full, score: '' }))];
+      const box = SYLOGIST.orderPanel(rows, `${a.title}${DASH.period ? ' · ' + DASH.period + ' period' : ''}`, DASH.period ? '' : 'This is every period together; pick a period above to match one gradebook.');
+      box.classList.add('sylo-order'); e.target.closest('div').after(box);
+    } }, '🔢 Sylogist order') : ''));
   if (!best.length) scard.append(el('p', {}, 'Nobody has turned this in yet.'));
   else scard.append(dashTable([
     { k: 'name', t: 'Student', sort: byStudent, show: (r) => linkBtn(r.name, () => { DASH.student = { period: r.period, name: r.name }; dashRender(); }) },
@@ -43161,6 +43167,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-02', text: 'Results dashboard (and crossword Results): a new 🔢 Sylogist order button lists the scores sorted by last name, the same order as the Sylogist gradebook, so you can type them straight down the column. It’s for computers where the Fill Sylogist bookmark is blocked, like district-managed school computers.' },
   { date: '2026-12-01', text: 'Build an assignment has a 🆕 New assignment button at the top. Tap it (twice, if there’s something in the builder) to clear the questions, title, and settings and start fresh. Assignments you already made and their links don’t change.' },
   { date: '2026-12-01', text: 'The ✎ Draw and ✎ Write tools on assignment questions now have a 🧽 Eraser: tap it, then drag over any line to erase just that line (Undo brings it back). Tap a pen color to go back to drawing.' },
   { date: '2026-12-01', text: 'Assignments no longer show the faint student name, period, and date repeated behind the questions, so the questions look cleaner.' },
@@ -43305,7 +43312,7 @@ function helpScreen(open) {
         ['Click an assignment to see each student’s score and which questions the class missed. ', B('Red bars are the ones to reteach.')],
         ['Click a student for their history and a printable progress report. Pick a period to print reports for the whole class.'],
         [B('📋 Scores by standard'), ' (below the assignment list) shows each Oklahoma standard with the percent right, for every period side by side, priority standards (★) first. Click a standard to read it and see the students below 70% on it. Pick a student to see their own standards.'],
-        [B('📋 Copy for Sylogist'), ' (on an assignment, above the student list) copies the scores; then open that assignment’s column in Sylogist and click your ', B('Fill Sylogist'), ' bookmark. It fills in the students it finds on that page and lists any it couldn’t match. You can copy all periods at once and fill each class’s page in turn, or pick a period first for a shorter list. It never saves; look it over and save in Sylogist. (To get the bookmark, see the box below the student list.)'],
+        [B('📋 Copy for Sylogist'), ' (on an assignment, above the student list) copies the scores; then open that assignment’s column in Sylogist and click your ', B('Fill Sylogist'), ' bookmark. It fills in the students it finds on that page and lists any it couldn’t match. You can copy all periods at once and fill each class’s page in turn, or pick a period first for a shorter list. It never saves; look it over and save in Sylogist. (To get the bookmark, see the box below the student list.) On a school computer where the bookmark does nothing (the district blocks bookmarks that run code), click ', B('🔢 Sylogist order'), ' instead: pick a period, and it lists the scores sorted by last name, the same order as the gradebook, to type straight down the column.'],
         [B('🎯 ACT practice on their own'), ' (below Problem reports): students can start ACT practice themselves from the front page of the student link: a topic (10 questions, with help), a quick quiz (15 questions, 17 minutes), or a practice test (45 questions, 50 minutes, like the Enhanced ACT). It’s never graded or sent to Classroom; scores go to an ACT Practice tab in your Sheet. This list shows each student’s sessions and rough estimated ACT scores (first, latest, best), and the class’s percent right in each ACT topic.'],
         [B('⚑ Problem reports'), ' (below Scores by standard): questions students flagged with ⚑ Report a problem at the bottom of a question. Each shows the question, the key, their answer, and their note. ', B('📋 Copy for a fix'), ' copies everything needed to make that exact question again; paste it to Claude to get it fixed, then click ', B('✓ Mark fixed'), '.'],
         ['A student locked out of a test (they left the page too many times) is unlocked from here; it takes effect on their screen within about 10 seconds.'])]],

@@ -297,7 +297,7 @@ html.rd-big body { font-size: 115%; }
 #readPanel small{color:#666}
 @media print { #readBtn, #readPanel { display:none !important } }
 </style>
-<script src="sylogist.js"></script>
+<script src="sylogist.js?v=2"></script>
 </head>
 <body>
 <div class="school"><img class="school-logo" src="atoka-logo.png" alt="Atoka Public Schools"><span class="school-sub">Mathematics</span></div>
@@ -3213,7 +3213,15 @@ async function renderResults() {
       const ok = await SYLOGIST.copy(list.map(x => ({ name: x.name, score: x.res && x.res[6] !== '' ? +x.res[6] : zero ? 0 : '' })), (e.title || e.label || '') + (per ? ' · ' + perLabel(per) : ''));
       const t = '📋 Copy for Sylogist'; b.textContent = ok ? '✓ Copied — now use Fill Sylogist' : 'Couldn’t copy'; setTimeout(() => (b.textContent = t), 4000);
     });
-    sy.append(b, SYLOGIST.installCard());
+    const ob = document.createElement('button'); ob.type = 'button'; ob.className = 'btn'; ob.style.marginLeft = '8px'; ob.textContent = '🔢 Sylogist order';
+    ob.title = 'For a computer where the Fill Sylogist bookmark doesn’t work: the grades in gradebook order to type in';
+    ob.addEventListener('click', () => {
+      const old = sy.querySelector('.sylo-order'); if (old) { old.remove(); return; }
+      if (!SYLOGIST.orderPanel) return;
+      const box = SYLOGIST.orderPanel(list.map(x => ({ name: x.name, score: x.res && x.res[6] !== '' ? +x.res[6] : '' })), (e.title || e.label || '') + (per ? ' · ' + perLabel(per) : ''), per ? '' : 'This is every period together; pick a period to match one gradebook.');
+      box.classList.add('sylo-order'); ob.after(box);
+    });
+    sy.append(b, ob, SYLOGIST.installCard());
     tbl.after(sy);
   }
 }

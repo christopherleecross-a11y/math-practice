@@ -1,6 +1,7 @@
 /* Sylogist helper, shared by practice.html and crossword.html.
  *  - SYLOGIST.copy(rows): copies [{ name, score }] for the "Fill Sylogist" bookmark
  *  - SYLOGIST.installCard(): the card with the bookmark to drag to the bookmarks bar, and how to use it
+ *  - SYLOGIST.orderPanel(rows, title): the scores listed in gradebook order, for computers where the bookmark is blocked
  * The bookmark runs on the Sylogist gradebook page: the teacher clicks the score box of the first student in the
  * assignment's column, then clicks the bookmark. It matches each row's student name to the copied names, types the
  * scores into that column, and lists anything it couldn't match. It never saves; the teacher looks it over and saves.
@@ -113,5 +114,26 @@
     return box;
   }
 
-  window.SYLOGIST = { copy, installCard, href, TAG, fill };
+  // For computers where the bookmark is blocked: the scores in gradebook order (LAST, FIRST), to type straight down the column.
+  // rows: [{ name, score }] (score '' = not turned in). Returns a box to put on the page; clicking the button again closes it.
+  function orderPanel(rows, title, note) {
+    const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const lf = (n) => { n = String(n || '').trim(); if (n.includes(',')) return n; const w = n.split(/\s+/); return w.length > 1 ? w[w.length - 1] + ', ' + w.slice(0, -1).join(' ') : n; };
+    const list = rows.map((r) => ({ n: lf(r.name), s: r.score === '' || r.score == null ? '' : String(Math.round(r.score * 100) / 100) }))
+      .sort((x, y) => x.n.localeCompare(y.n, 'en', { sensitivity: 'base' }));
+    const box = document.createElement('div');
+    box.style.cssText = 'margin-top:10px;padding:12px 14px;border:1px solid #ddd;border-radius:10px;background:#fff';
+    box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><strong>${esc(title || 'Scores')} · in gradebook order</strong>
+        <button type="button" class="btn secondary sylo-copy" style="margin-top:0;padding:6px 12px">Copy just the scores</button></div>
+      <p style="margin:6px 0 10px;font-size:13px;opacity:.8">Sorted by last name, like the Sylogist gradebook. Type each score down the assignment’s column; a dash means nothing was turned in.${note ? ' ' + esc(note) : ''} If a name is in a different spot in Sylogist (a two-word last name, for example), find it by name.</p>
+      <table style="border-collapse:collapse;font-size:16px">${list.map((r, i) => `<tr style="background:${i % 2 ? '#f6f6f6' : '#fff'}"><td style="padding:3px 18px 3px 6px">${esc(r.n)}</td><td style="padding:3px 6px;text-align:right;font-weight:700;font-variant-numeric:tabular-nums">${r.s === '' ? '—' : esc(r.s)}</td></tr>`).join('')}</table>`;
+    box.querySelector('.sylo-copy').addEventListener('click', async (e) => {
+      const text = list.map((r) => r.s).join('\n'); let ok = true;
+      try { await navigator.clipboard.writeText(text); } catch (er) { const t = document.createElement('textarea'); t.value = text; document.body.append(t); t.select(); ok = document.execCommand('copy'); t.remove(); }
+      const b = e.target; b.textContent = ok ? '✓ Copied, one score per line' : 'Couldn’t copy'; setTimeout(() => (b.textContent = 'Copy just the scores'), 4000);
+    });
+    return box;
+  }
+
+  window.SYLOGIST = { copy, installCard, href, TAG, fill, orderPanel };
 })();
