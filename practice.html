@@ -10156,16 +10156,20 @@ function drawFigure(cv, fig) {
         let d = a2 - a1; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
         for (let k = 0; k < P.arcs[i]; k++) { ctx.beginPath(); ctx.arc(v[0], v[1], (P.arcR || 17) + 5 * k, a1, a1 + d, d < 0); ctx.stroke(); }
       }
+      // a side with both congruence ticks and parallel arrows: ticks on one side of the middle, arrows on the other, so they never overlap
+      const both = P.ticks && P.ticks[i] && P.par && P.par[i];
+      const sideW = P.c[(i + 1) % n], sideLen = VEC.len(VEC.sub(sideW, v));
+      let parDir = VEC.norm(VEC.sub(sideW, v)); if (parDir[0] < -1e-6 || (Math.abs(parDir[0]) <= 1e-6 && parDir[1] > 0)) parDir = VEC.mul(parDir, -1);
+      const split = both ? Math.min(Math.max(16, sideLen * 0.14), sideLen * 0.3) : 0;
       if (P.ticks && P.ticks[i]) {
-        const w = P.c[(i + 1) % n], mid = VEC.mul(VEC.add(v, w), 0.5), dirv = VEC.norm(VEC.sub(w, v)), nrm = [-dirv[1], dirv[0]];
+        const w = P.c[(i + 1) % n], mid = VEC.add(VEC.mul(VEC.add(v, w), 0.5), VEC.mul(parDir, -split)), dirv = VEC.norm(VEC.sub(w, v)), nrm = [-dirv[1], dirv[0]];
         for (let k = 0; k < P.ticks[i]; k++) {
           const c = VEC.add(mid, VEC.mul(dirv, (k - (P.ticks[i] - 1) / 2) * 5));
           ctx.beginPath(); ctx.moveTo(...VEC.add(c, VEC.mul(nrm, 6))); ctx.lineTo(...VEC.add(c, VEC.mul(nrm, -6))); ctx.stroke();
         }
       }
       if (P.par && P.par[i]) { // parallel-side arrowheads, all pointing the same way
-        const w = P.c[(i + 1) % n], mid = VEC.mul(VEC.add(v, w), 0.5);
-        let dirv = VEC.norm(VEC.sub(w, v)); if (dirv[0] < -1e-6 || (Math.abs(dirv[0]) <= 1e-6 && dirv[1] > 0)) dirv = VEC.mul(dirv, -1);
+        const w = P.c[(i + 1) % n], dirv = parDir, mid = VEC.add(VEC.mul(VEC.add(v, w), 0.5), VEC.mul(dirv, split));
         const nrm = [-dirv[1], dirv[0]];
         for (let k = 0; k < P.par[i]; k++) {
           const c = VEC.add(mid, VEC.mul(dirv, (k - (P.par[i] - 1) / 2) * 7 + (P.parShift || 4)));
