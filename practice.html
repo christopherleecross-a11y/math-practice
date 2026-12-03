@@ -48,6 +48,7 @@
   .drawwrap.on { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: 4px; }
   .drawbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 2px; }
   .drawbar button { font-size: 14px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: #fff; color: var(--ink); }
+  .drawbar.on .viewbtn { display: none; }
   .drawbar button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
   .drawbar .dot { width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px var(--line); }
   .drawbar .dot.picked { box-shadow: 0 0 0 2px var(--ink); }
@@ -1277,12 +1278,18 @@ function drawPlot(cv, o) {
   });
   ctx.restore();
   (o.pts || []).forEach(({ p, open, label }) => {
+    if (p[0] < x0 - 1e-9 || p[0] > x1 + 1e-9 || p[1] < y0 - 1e-9 || p[1] > y1 + 1e-9) return; // dragged out of view
     ctx.beginPath(); ctx.arc(X(p[0]), Y(p[1]), 4.5, 0, 2 * Math.PI);
     if (open) { ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = '#1f5fa8'; ctx.lineWidth = 2; ctx.stroke(); } else { ctx.fillStyle = '#1f5fa8'; ctx.fill(); }
     if (label) { ctx.fillStyle = '#1d1d1b'; ctx.font = '13px Times, serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom'; ctx.fillText(label, X(p[0]) + 7, Y(p[1]) - 4); }
   });
 }
-const plotQ = (o) => (cv) => drawPlot(cv, o);
+// cv._view (a student dragged or zoomed the graph): the same graph in another window, with grid lines spaced to fit
+const plotView = (o, v) => {
+  const span = Math.max(v.xr[1] - v.xr[0], v.yr[1] - v.yr[0]), step = [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100].find((s) => span / s <= 24) || 100;
+  return { ...o, xr: v.xr, yr: v.yr, step, labStep: span / step > 12 ? step * 2 : step };
+};
+const plotQ = (o) => Object.assign((cv) => drawPlot(cv, cv._view ? plotView(o, cv._view) : o), { plot: o });
 
 /* ---------- P.1 Review of Real Numbers ---------- */
 const sameVals = (A, B) => { const a = [...new Set(A.map((x) => x.toFixed(9)))].sort(), b = [...new Set(B.map((x) => x.toFixed(9)))].sort(); return a.length === b.length && a.every((x, i) => x === b[i]); };
@@ -37408,7 +37415,7 @@ function render() {
       const narrow = W < 480;
       const cv = q.size ? (narrow && q.pair ? makeCanvas(360, 440) : makeCanvas(q.size[0], q.size[1])) : makeCanvas(dw, graph ? Math.max(250, Math.round(330 * dw / 620)) : 300);
       cv._stack = narrow && q.pair;
-      q.draw(cv); box.append(drawable(cv, String(i), { readOnly: !!submitted || !!teacher || locked, zoom: (big) => { big._stack = cv._stack; q.draw(big); } }));
+      q.draw(cv); box.append(drawable(cv, String(i), { readOnly: !!submitted || !!teacher || locked, zoom: (big) => { big._stack = cv._stack; big._view = cv._view; q.draw(big); }, plot: q.draw.plot && !q.draw.plot.polar ? q.draw : null }));
     }
     const showSol = ((submitted || locked) && CONFIG.SHOW_SOLUTIONS) || teacher;
     if (state.hints) box.append(hintBar(q, i), helpPanel(q, i));
@@ -37472,7 +37479,7 @@ function zoomFigure(paint, w, h, strokes) {
   document.addEventListener('keydown', key, true); document.body.append(box); shut.focus();
 }
 
-function drawable(cv, key, { label = 'Draw', startOn = false, readOnly = false, zoom = null } = {}) {
+function drawable(cv, key, { label = 'Draw', startOn = false, readOnly = false, zoom = null, plot = null } = {}) {
   const wrap = el('div', { class: 'drawwrap', style: `max-width:${cv.style.maxWidth}` });
   cv.classList.add('base'); cv.style.maxWidth = '100%';
   const layer = makeCanvas(cv._w, cv._h);
@@ -37485,7 +37492,39 @@ function drawable(cv, key, { label = 'Draw', startOn = false, readOnly = false, 
   redraw();
   const zoomBtn = zoom ? el('button', { type: 'button', class: 'zoombtn', title: 'See the picture bigger' }, '🔍 Zoom') : null;
   if (zoomBtn) zoomBtn.addEventListener('click', () => zoomFigure(zoom, W, H, strokes));
-  if (readOnly) return el('div', {}, zoomBtn ? el('div', { class: 'drawbar' }, zoomBtn) : '', wrap);
+  /* a graph (plotQ): drag it around, pinch or ctrl+scroll (a two-finger pinch on a Chromebook trackpad) to zoom, or use ＋ / − / Reset.
+     The student's drawing belongs to the starting view, so it is hidden while the view is moved and comes back on Reset. */
+  let viewBtns = [], resetView = () => {};
+  if (plot) {
+    const o = plot.plot, home = { xr: [...o.xr], yr: [...o.yr] }; let V = null;
+    const sc = (v) => Math.min((W - 52) / (v.xr[1] - v.xr[0]), (H - 52) / (v.yr[1] - v.yr[0]));
+    const cur = () => V || home;
+    const show = () => { cv._view = V; plot(cv); layer.style.visibility = V ? 'hidden' : ''; rs.disabled = !V; };
+    const toData = (px, py) => { const v = cur(), s = sc(v), ox = (W - s * (v.xr[1] - v.xr[0])) / 2, oy = (H - s * (v.yr[1] - v.yr[0])) / 2; return [v.xr[0] + (px - ox) / s, v.yr[1] - (py - oy) / s]; };
+    const zoomAt = (f, px = W / 2, py = H / 2) => {
+      const v = cur(), span = Math.max(v.xr[1] - v.xr[0], v.yr[1] - v.yr[0]) * f; if (span < 2 || span > 400) return;
+      const [dx, dy] = toData(px, py); V = { xr: [dx - (dx - v.xr[0]) * f, dx + (v.xr[1] - dx) * f], yr: [dy - (dy - v.yr[0]) * f, dy + (v.yr[1] - dy) * f] }; show();
+    };
+    const local = (e) => { const b = cv.getBoundingClientRect(); return [((e.clientX - b.left) * W) / b.width, ((e.clientY - b.top) * H) / b.height]; };
+    const ptrs = new Map(); let pinch0 = 0;
+    cv.style.touchAction = 'pan-y'; cv.style.cursor = 'grab';
+    cv.addEventListener('pointerdown', (e) => { ptrs.set(e.pointerId, local(e)); try { cv.setPointerCapture(e.pointerId); } catch {} cv.style.cursor = 'grabbing'; if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch0 = Math.hypot(a[0] - b[0], a[1] - b[1]); } });
+    cv.addEventListener('pointermove', (e) => {
+      if (!ptrs.has(e.pointerId)) return;
+      const p = local(e), last = ptrs.get(e.pointerId); ptrs.set(e.pointerId, p);
+      if (ptrs.size === 1) { const v = cur(), s = sc(v), dx = (p[0] - last[0]) / s, dy = (p[1] - last[1]) / s; if (!dx && !dy) return; e.preventDefault(); V = { xr: [v.xr[0] - dx, v.xr[1] - dx], yr: [v.yr[0] + dy, v.yr[1] + dy] }; show(); }
+      else if (ptrs.size === 2) { const [a, b] = [...ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch0 && d) { e.preventDefault(); zoomAt(pinch0 / d, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); } pinch0 = d; }
+    });
+    const up = (e) => { ptrs.delete(e.pointerId); pinch0 = 0; cv.style.cursor = 'grab'; };
+    cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+    cv.addEventListener('wheel', (e) => { if (!e.ctrlKey) return; e.preventDefault(); const [px, py] = local(e); zoomAt(e.deltaY > 0 ? 1.12 : 1 / 1.12, px, py); }, { passive: false });
+    const zi = el('button', { type: 'button', title: 'Zoom in on the graph' }, '＋'), zo = el('button', { type: 'button', title: 'Zoom out (see more of the graph)' }, '−');
+    const rs = el('button', { type: 'button', title: 'Back to the starting view', disabled: '' }, '⟲ Reset');
+    zi.onclick = () => zoomAt(1 / 1.5); zo.onclick = () => zoomAt(1.5); rs.onclick = () => { V = null; show(); };
+    resetView = () => { if (V) { V = null; show(); } };
+    viewBtns = [el('span', { class: 'small', style: 'opacity:.75' }, 'Drag the graph to move it ·'), zi, zo, rs];
+  }
+  if (readOnly) return el('div', {}, zoomBtn || viewBtns.length ? el('div', { class: 'drawbar' }, ...(zoomBtn ? [zoomBtn] : []), ...viewBtns) : '', wrap);
   let cur = null, erasing = null, eraser = false;
   const hist = []; // what Undo takes back: a stroke drawn, or the strokes one swipe of the eraser removed
   const pos = (e) => { const b = layer.getBoundingClientRect(); return [Math.round(((e.clientX - b.left) / b.width) * 1000) / 1000, Math.round(((e.clientY - b.top) / b.height) * 1000) / 1000]; };
@@ -37543,12 +37582,12 @@ function drawable(cv, key, { label = 'Draw', startOn = false, readOnly = false, 
   const clear = el('button', { type: 'button' }, 'Clear');
   clear.addEventListener('click', () => { if (strokes.length) hist.push({ before: strokes.slice() }); strokes.length = 0; redraw(); saveDrawings(); });
   const setOn = (on) => {
-    state.drawOn[key] = on;
+    state.drawOn[key] = on; if (on) resetView(); // drawing goes with the starting view
     wrap.classList.toggle('on', on); bar.classList.toggle('on', on); toggle.classList.toggle('active', on);
     toggle.textContent = on ? '✓ Done' : `✎ ${label}`;
   };
   toggle.addEventListener('click', () => setOn(!state.drawOn[key]));
-  bar.append(toggle, ...(zoomBtn ? [zoomBtn] : []), el('span', { class: 'tools' }, ...dots, erB, undo, clear));
+  bar.append(toggle, ...(zoomBtn ? [zoomBtn] : []), el('span', { class: 'tools' }, ...dots, erB, undo, clear), ...viewBtns.map((b) => { b.classList.add('viewbtn'); return b; }));
   if (state.drawOn[key] === undefined) state.drawOn[key] = startOn;
   setOn(!!state.drawOn[key]);
   return el('div', {}, wrap, bar);
@@ -43219,6 +43258,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-03', text: 'Graphs on assignment questions can now be moved and zoomed: students drag the graph to slide it around, pinch on the trackpad (or touchscreen) to zoom, or use the ＋, −, and ⟲ Reset buttons under it. The grid numbers adjust as they zoom. Their own ✎ Draw marks go with the starting view, so turning on Draw puts the graph back first.' },
   { date: '2026-12-03', text: 'Every picture and graph on an assignment question now has a 🔍 Zoom button (next to ✎ Draw). It shows the picture as big as the screen allows, still sharp, with the student’s own drawing on it; tap ✕ Close, tap outside it, or press Esc to go back. It doesn’t count as leaving the page. Also, the graphs in Algebra I 3.8 “find the value of h, k, or a” are drawn bigger, with a wider window (−10 to 10 on both axes).' },
   { date: '2026-12-03', text: 'When a student taps Submit, the site now asks “Are you sure you want to submit?” (and says how many questions are still unanswered, if any). They tap Yes, submit or Go back. When a timed assignment runs out of time, it still turns in on its own without asking.' },
   { date: '2026-12-02', text: 'Results dashboard (and crossword Results): a new 🔢 Sylogist order button lists the scores sorted by last name, the same order as the Sylogist gradebook, so you can type them straight down the column. It’s for computers where the Fill Sylogist bookmark is blocked, like district-managed school computers.' },
