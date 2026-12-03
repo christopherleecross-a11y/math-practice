@@ -10244,12 +10244,24 @@ function drawFigure(cv, fig) {
       let nrm = VEC.norm([-(w[1] - v[1]), w[0] - v[0]]);
       if ((mid[0] - cen[0]) * nrm[0] + (mid[1] - cen[1]) * nrm[1] < 0) nrm = VEC.mul(nrm, -1);
       const tw = ctx.measureText(t).width;
+      /* a label must sit nearer its own segment than any other, and not on a line, so it can't be read as another side's length
+         (a lone segment like a midsegment has no "outside": try both sides) */
+      const segs = polys.flatMap((Q) => Q.c.map((a2, j) => (Q.c.length === 2 && j === 1 ? null : [a2, Q.c[(j + 1) % Q.c.length]])).filter(Boolean));
+      const dSeg = (p, [a2, b2]) => { const d = VEC.sub(b2, a2), L = d[0] * d[0] + d[1] * d[1], u = L ? Math.max(0, Math.min(1, ((p[0] - a2[0]) * d[0] + (p[1] - a2[1]) * d[1]) / L)) : 0; return VEC.len(VEC.sub(p, VEC.add(a2, VEC.mul(d, u)))); };
+      const own = [v, w], same = (sg) => (VEC.len(VEC.sub(sg[0], v)) < 1 && VEC.len(VEC.sub(sg[1], w)) < 1) || (VEC.len(VEC.sub(sg[0], w)) < 1 && VEC.len(VEC.sub(sg[1], v)) < 1);
+      const onLine = (p) => segs.some(([a2, b2]) => { for (let k = 0; k <= 24; k++) { const q = VEC.add(a2, VEC.mul(VEC.sub(b2, a2), k / 24)); if (Math.abs(q[0] - p[0]) < tw / 2 + 2 && Math.abs(q[1] - p[1]) < 10) return true; } return false; });
+      const nearest = (p) => { const mine = dSeg(p, own); return segs.every((sg) => same(sg) || dSeg(p, sg) > mine + 1); };
       let best = null;
-      for (let d = 10; d < 80; d += 2) {
-        const off = d + Math.abs(nrm[0]) * tw / 2 + Math.abs(nrm[1]) * 8, p = VEC.add(mid, VEC.mul(nrm, off));
-        if (p[0] - tw / 2 < 4 || p[0] + tw / 2 > W - 4 || p[1] < 10 || p[1] > H - 24) continue;
-        if (!best) best = p;
-        if (clear(p[0], p[1], tw, 16)) { best = p; break; }
+      for (const sgn of n === 2 ? [1, -1] : [1]) {
+        const nn = VEC.mul(nrm, sgn);
+        for (let d = 10; d < 80; d += 2) {
+          const off = d + Math.abs(nn[0]) * tw / 2 + Math.abs(nn[1]) * 8, p = VEC.add(mid, VEC.mul(nn, off));
+          if (p[0] - tw / 2 < 4 || p[0] + tw / 2 > W - 4 || p[1] < 10 || p[1] > H - 24) continue;
+          if (!nearest(p)) break; // past here it would look like it belongs to another side
+          if (!best) best = p;
+          if (clear(p[0], p[1], tw, 16) && !onLine(p)) { best = p; break; }
+        }
+        if (best && clear(best[0], best[1], tw, 16) && !onLine(best)) break;
       }
       if (!best) { const p = VEC.add(mid, VEC.mul(nrm, 12 + tw / 2)); best = [Math.min(Math.max(p[0], tw / 2 + 4), W - tw / 2 - 4), Math.min(Math.max(p[1], 10), H - 24)]; }
       placed.push({ x: best[0], y: best[1], w: tw, h: 16 });
