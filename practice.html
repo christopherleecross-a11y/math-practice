@@ -36045,7 +36045,8 @@ const isAnswered = (q, a) => (q.mode === 'fr'
 const cleanPaste = (v) => (typeof v !== 'string' ? v : v.replace(/^\s*\${1,2}|\${1,2}\s*$/g, '').replace(/\\(?:displaystyle|textstyle)\s*/g, '').replace(/\\(?:textrm|textnormal|textup|textit|mathit)\{/g, '\\text{').replace(/\\placeholder\{\}/g, '').trim());
 // math pasted into an answer box: drop $$ wrappers and turn text-mode pieces (from the work space's Aa Text mode) back into math
 const cleanPasteMath = (t) => cleanPaste(String(t)).replace(/\\text\{([^{}]*)\}/g, (m, w) => (/^[\s\w.,+\-−=()^/*]*$/.test(w) && !/[a-z]{4,}/i.test(w.replace(/\b(?:sin|cos|tan|csc|sec|cot|log|ln)\b/g, '')) ? ` ${w.replace(/\b(sin|cos|tan|csc|sec|cot|log|ln)\b/g, '\\$1')} ` : m));
-const cleanAns = (a) => (Array.isArray(a) ? a.map(cleanPaste) : a);
+// a stray "=" typed at the start of a box (the label already says "tan 2u =") doesn't make the answer wrong
+const cleanAns = (a) => (Array.isArray(a) ? a.map((v) => { v = cleanPaste(v); return typeof v === 'string' ? v.replace(/^(?:\s|\\[,;: ]|\\quad)*=\s*/, '') : v; }) : a);
 const scoreOf = (q, a) => (q.mode === 'fr'
   ? (q.fr.score ? q.fr.score(Array.isArray(a) ? cleanAns(a) : []) : Array.isArray(a) && q.fr.check(cleanAns(a)) ? 1 : 0)
   : a === q.answer ? 1 : 0);
