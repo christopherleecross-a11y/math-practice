@@ -13888,6 +13888,17 @@ const g7name = (n) => G7NAMES[n] || `${n}-gon`;
 const g7deg = (x) => `${fmt(x)}°`;
 const g7add = (a, b) => `${fmt(a)} + ${b < 0 ? `(${fmt(b)})` : fmt(b)}`;
 const g7Fig = (polys, extra = {}) => (cv) => drawFigure(cv, { polys, ...extra });
+/* Turn a figure so trapezoids and kites don't always sit the same way. The turn comes from the question's own letters and
+   numbers (key), not from r, so no other part of the question changes. Returns the turned polygons and the canvas size
+   (swapped for a quarter turn). */
+const G7_TURNS = [0, 180, 90, 270, 20, -20, 160, 200, 0, 180];
+function g7Turn(key, polys, size) {
+  const deg = G7_TURNS[cyrb53(String(key)) % G7_TURNS.length], t = (deg * Math.PI) / 180, c = Math.cos(t), sn = Math.sin(t);
+  const rot = (p) => [Math.round((p[0] * c - p[1] * sn) * 1e6) / 1e6, Math.round((p[0] * sn + p[1] * c) * 1e6) / 1e6];
+  const out = polys.map((P) => ({ ...P, pts: P.pts.map(rot) }));
+  const quarter = deg === 90 || deg === 270;
+  return { polys: out, size: quarter && size ? [size[1] + 40, size[0] - 20] : size };
+}
 const g7ang = (t) => (/^[\d.]+$/.test(t) || /^\d*x$/.test(t) ? `${t}°` : `(${t})°`);
 // a convex polygon (counterclockwise) with the given interior angles; returns the vertices or null
 function g7polyPts(r, angles) {
@@ -14305,7 +14316,7 @@ TEMPLATES.g75IsoAngles = (r) => {
   if (w - 2 * c < 1.2) return TEMPLATES.g75IsoAngles(r);
   const k = ri(r, 1, 3), ans = k === 1 ? a : 180 - a;
   return { topic: 'Angles of an isosceles trapezoid', stem: `Find m∠${N[k]} in isosceles trapezoid ${N.join('')}.`, ...g6Choices(r, ans, g7deg), fr: FR.num(`m∠${N[k]} =`, ans, { suffix: '°' }),
-    draw: g7Fig([{ pts: P, names: N, alab: [`${a}°`, '', '', ''], ticks: [0, 1, 0, 1], par: [1, 0, 1, 0] }]), size: [400, 240],
+    ...(() => { const T = g7Turn(N.join('') + a + k, [{ pts: P, names: N, alab: [`${a}°`, '', '', ''], ticks: [0, 1, 0, 1], par: [1, 0, 1, 0] }], [400, 240]); return { draw: g7Fig(T.polys), size: T.size }; })(),
     solution: k === 1 ? `Base angles of an isosceles trapezoid are congruent: m∠${N[1]} = m∠${N[0]} = ${a}°.` : `∠${N[k]} and ∠${N[k === 3 ? 0 : 1]} are consecutive angles between the parallel bases, so they are supplementary: 180° − ${a}° = ${ans}°.` };
 };
 TEMPLATES.g75Midseg = (r) => {
@@ -14315,7 +14326,7 @@ TEMPLATES.g75Midseg = (r) => {
     { pts: [P[0], Mp], ticks: [1, 0] }, { pts: [Mp, P[3]], ticks: [1, 0] }, { pts: [P[1], Np], ticks: [2, 0] }, { pts: [Np, P[2]], ticks: [2, 0] }];
   const ans = findMid ? mid : b1, what = findMid ? `${M}${Q}` : `${A}${B}`;
   return { topic: 'Midsegment of a trapezoid', stem: `Find ${what} in trapezoid ${A}${B}${C}${D}, where ${SEG(M + Q)} is the midsegment.`, ...g6Choices(r, ans, (x) => fmt(x)), fr: FR.num(`${what} =`, ans),
-    draw: g7Fig(polys), size: [420, 260],
+    ...(() => { const T = g7Turn(N.join('') + b1 + b2, polys, [420, 260]); return { draw: g7Fig(T.polys), size: T.size }; })(),
     solution: findMid ? `The midsegment is half the sum of the bases: ${M}${Q} = (${b1} + ${b2}) ÷ 2 = ${fmt(mid)}` : `${M}${Q} = (${A}${B} + ${D}${C}) ÷ 2, so ${fmt(mid)} = (${A}${B} + ${b2}) ÷ 2 → ${A}${B} = 2(${fmt(mid)}) − ${b2} = ${b1}` };
 };
 TEMPLATES.g75MidCoord = (r) => {
@@ -14339,7 +14350,7 @@ TEMPLATES.g75Kite = (r) => {
     const P = [[0, h1], [1.6, 0], [0, -h2], [-1.6, 0]];
     const k = pick(r, [1, 2]), given = k === 1 ? [`${top}°`, '', `${bot}°`, ''] : [`${top}°`, `${side}°`, '', ''], ans = k === 1 ? side : bot, ask = k === 1 ? N[1] : N[2];
     return { topic: 'Angles of a kite', stem: `Find m∠${ask} in kite ${N.join('')}.`, ...g6Choices(r, ans, g7deg), fr: FR.num(`m∠${ask} =`, ans, { suffix: '°' }),
-      draw: g7Fig([{ pts: P, names: N, alab: given, ticks: [1, 2, 2, 1] }]), size: [360, 340],
+      ...(() => { const T = g7Turn(N.join('') + top + bot + k, [{ pts: P, names: N, alab: given, ticks: [1, 2, 2, 1] }], [360, 340]); return { draw: g7Fig(T.polys), size: T.size }; })(),
       solution: k === 1 ? `In a kite, the angles between the non-congruent sides are congruent: ∠${N[1]} ≅ ∠${N[3]}.\n2(m∠${N[1]}) + ${top}° + ${bot}° = 360°  →  m∠${N[1]} = ${side}°` : `∠${N[3]} ≅ ∠${N[1]}, so m∠${N[3]} = ${side}°.\nm∠${N[2]} = 360° − ${top}° − 2(${side}°) = ${bot}°` };
   }
 };
@@ -14356,7 +14367,7 @@ TEMPLATES.g75Specific = (r) => {
   if (k === 'Rhombus') { const s = 4, a = Math.PI / 3 + r() * 0.3; poly.pts = [[0, 0], [s, 0], [s + s * Math.cos(a), s * Math.sin(a)], [s * Math.cos(a), s * Math.sin(a)]]; }
   const why = { Square: 'four congruent sides and four right angles', Rectangle: 'four right angles', Rhombus: 'four congruent sides', Parallelogram: 'both pairs of opposite sides parallel and congruent', Kite: 'two pairs of consecutive congruent sides, with opposite sides not congruent', Trapezoid: 'exactly one pair of parallel sides', 'Isosceles trapezoid': 'exactly one pair of parallel sides and congruent legs' }[k];
   return { topic: 'Naming quadrilaterals', stem: 'Give the most specific name for the quadrilateral.', ...buildChoices(r, k, kinds.filter((x) => x !== k), () => null),
-    fr: FR.select('Most specific name:', kinds, k), draw: g7Fig([{ ...poly, names: N }]), size: [380, 300], solution: `The marks show ${why}, so it is a${/^[AEIOU]/.test(k) ? 'n' : ''} ${k.toLowerCase()}.` };
+    fr: FR.select('Most specific name:', kinds, k), ...(() => { const T = g7Turn(N.join('') + k, [{ ...poly, names: N }], [380, 300]); return { draw: g7Fig(T.polys), size: T.size }; })(), solution: `The marks show ${why}, so it is a${/^[AEIOU]/.test(k) ? 'n' : ''} ${k.toLowerCase()}.` };
 };
 /* ==== GEOMETRY CH7 END ==== */
 /* ==== GEOMETRY CH8 BEGIN ==== */
