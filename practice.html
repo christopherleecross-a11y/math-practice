@@ -9553,9 +9553,9 @@ function piFrac(num, den) {
 }
 
 /* ---------- drawing ---------- */
-function makeCanvas(w, h) {
+function makeCanvas(w, h, minDpr = 2) {
   const cv = document.createElement('canvas');
-  const dpr = Math.max(window.devicePixelRatio || 1, 2);
+  const dpr = Math.max(window.devicePixelRatio || 1, minDpr);
   cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
   cv.style.width = '100%'; cv.style.maxWidth = w + 'px'; cv.style.height = 'auto';
   const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr);
@@ -22304,7 +22304,7 @@ TEMPLATES.a38Value = (r) => {
   const g = kind === 'h' ? (x) => Math.abs(x - val) : kind === 'k' ? (x) => Math.abs(x) + val : (x) => val * Math.abs(x);
   const lab = kind === 'h' ? 'g(x) = |x − h|' : kind === 'k' ? 'g(x) = |x| + k' : 'g(x) = a|x|';
   const P = kind === 'a' ? [2, val * 2] : kind === 'h' ? [val, 0] : [0, val];
-  return a1numQ(r, { topic: 'Absolute value functions', stem: `The graphs of f(x) = |x| (gray) and ${lab} (blue) are shown. Find the value of ${kind}.`, val, label: `${kind} =`, draw: plotQ({ xr: [-6, 6], yr: [-6, 6], curves: [{ f: (x) => Math.abs(x), color: '#a9a49a' }, { f: g }], pts: [{ p: P, label: a3P(P) }] }), size: [320, 320], wrongs: [-val, kind === 'a' ? 1 / val : val + 1],
+  return a1numQ(r, { topic: 'Absolute value functions', stem: `The graphs of f(x) = |x| (gray) and ${lab} (blue) are shown. Find the value of ${kind}.`, val, label: `${kind} =`, draw: plotQ({ xr: [-6, 6], yr: [-6, 6], curves: [{ f: (x) => Math.abs(x), color: '#a9a49a' }, { f: g }], pts: [{ p: P, label: a3P(P) }] }), size: [420, 420], wrongs: [-val, kind === 'a' ? 1 / val : val + 1],
     solution: kind === 'h' ? `The vertex moved to (${val}, 0): h = ${val}.` : kind === 'k' ? `The vertex moved to (0, ${val}): k = ${val}.` : `At x = 2, g(2) = ${fracT(val * 2)} while f(2) = 2, so a = ${fracT(val)}.` });
 };
 TEMPLATES.a38Vertex = (r) => {
@@ -37397,7 +37397,7 @@ function render() {
       const narrow = W < 480;
       const cv = q.size ? (narrow && q.pair ? makeCanvas(360, 440) : makeCanvas(q.size[0], q.size[1])) : makeCanvas(dw, graph ? Math.max(250, Math.round(330 * dw / 620)) : 300);
       cv._stack = narrow && q.pair;
-      q.draw(cv); box.append(drawable(cv, String(i), { readOnly: !!submitted || !!teacher || locked }));
+      q.draw(cv); box.append(drawable(cv, String(i), { readOnly: !!submitted || !!teacher || locked, zoom: (big) => { big._stack = cv._stack; q.draw(big); } }));
     }
     const showSol = ((submitted || locked) && CONFIG.SHOW_SOLUTIONS) || teacher;
     if (state.hints) box.append(hintBar(q, i), helpPanel(q, i));
@@ -37446,7 +37446,22 @@ function paintStrokes(ctx, strokes, W, H) {
   });
 }
 // key: which drawing this is ('0', '1', … for diagrams; 'w0', 'w1', … for work pads)
-function drawable(cv, key, { label = 'Draw', startOn = false, readOnly = false } = {}) {
+// 🔍 Zoom: the question's picture drawn again, sharp, as big as the screen allows (with the student's own marks on top).
+// An in-page box, not a pop-up window, so it doesn't count as leaving the page during lockdown.
+function zoomFigure(paint, w, h, strokes) {
+  const big = makeCanvas(w, h, 6); paint(big);
+  if (strokes && strokes.length) paintStrokes(big._ctx, strokes, w, h);
+  big.style.maxWidth = 'none'; big.style.width = `min(96vw, ${Math.round((88 * w) / h)}vh)`; big.style.height = 'auto';
+  big.style.background = '#fff'; big.style.borderRadius = '10px'; big.style.boxShadow = '0 10px 40px rgba(0,0,0,.35)';
+  const shut = el('button', { class: 'btn secondary', type: 'button', style: 'position:absolute;top:10px;right:12px;margin:0;padding:6px 14px' }, '✕ Close');
+  const box = el('div', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Zoomed picture', style: 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:8px' }, big, shut);
+  const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+  const close = () => { box.remove(); document.removeEventListener('keydown', key, true); };
+  shut.onclick = close; box.addEventListener('click', (e) => { if (e.target === box || e.target === big) close(); });
+  document.addEventListener('keydown', key, true); document.body.append(box); shut.focus();
+}
+
+function drawable(cv, key, { label = 'Draw', startOn = false, readOnly = false, zoom = null } = {}) {
   const wrap = el('div', { class: 'drawwrap', style: `max-width:${cv.style.maxWidth}` });
   cv.classList.add('base'); cv.style.maxWidth = '100%';
   const layer = makeCanvas(cv._w, cv._h);
@@ -37457,7 +37472,9 @@ function drawable(cv, key, { label = 'Draw', startOn = false, readOnly = false }
   if (!readOnly) state.drawings['L' + key] = [W, H, !!cv._stack]; // layout the strokes belong to (for the teacher's copy)
   const redraw = () => { ctx.clearRect(0, 0, W, H); paintStrokes(ctx, strokes, W, H); };
   redraw();
-  if (readOnly) return el('div', {}, wrap);
+  const zoomBtn = zoom ? el('button', { type: 'button', class: 'zoombtn', title: 'See the picture bigger' }, '🔍 Zoom') : null;
+  if (zoomBtn) zoomBtn.addEventListener('click', () => zoomFigure(zoom, W, H, strokes));
+  if (readOnly) return el('div', {}, zoomBtn ? el('div', { class: 'drawbar' }, zoomBtn) : '', wrap);
   let cur = null, erasing = null, eraser = false;
   const hist = []; // what Undo takes back: a stroke drawn, or the strokes one swipe of the eraser removed
   const pos = (e) => { const b = layer.getBoundingClientRect(); return [Math.round(((e.clientX - b.left) / b.width) * 1000) / 1000, Math.round(((e.clientY - b.top) / b.height) * 1000) / 1000]; };
@@ -37520,7 +37537,7 @@ function drawable(cv, key, { label = 'Draw', startOn = false, readOnly = false }
     toggle.textContent = on ? '✓ Done' : `✎ ${label}`;
   };
   toggle.addEventListener('click', () => setOn(!state.drawOn[key]));
-  bar.append(toggle, el('span', { class: 'tools' }, ...dots, erB, undo, clear));
+  bar.append(toggle, ...(zoomBtn ? [zoomBtn] : []), el('span', { class: 'tools' }, ...dots, erB, undo, clear));
   if (state.drawOn[key] === undefined) state.drawOn[key] = startOn;
   setOn(!!state.drawOn[key]);
   return el('div', {}, wrap, bar);
@@ -43191,6 +43208,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-03', text: 'Every picture and graph on an assignment question now has a 🔍 Zoom button (next to ✎ Draw). It shows the picture as big as the screen allows, still sharp, with the student’s own drawing on it; tap ✕ Close, tap outside it, or press Esc to go back. It doesn’t count as leaving the page. Also, the graphs in Algebra I 3.8 “find the value of h, k, or a” are drawn bigger.' },
   { date: '2026-12-03', text: 'When a student taps Submit, the site now asks “Are you sure you want to submit?” (and says how many questions are still unanswered, if any). They tap Yes, submit or Go back. When a timed assignment runs out of time, it still turns in on its own without asking.' },
   { date: '2026-12-02', text: 'Results dashboard (and crossword Results): a new 🔢 Sylogist order button lists the scores sorted by last name, the same order as the Sylogist gradebook, so you can type them straight down the column. It’s for computers where the Fill Sylogist bookmark is blocked, like district-managed school computers.' },
   { date: '2026-12-01', text: 'Build an assignment has a 🆕 New assignment button at the top. Tap it (twice, if there’s something in the builder) to clear the questions, title, and settings and start fresh. Assignments you already made and their links don’t change.' },
