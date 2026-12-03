@@ -19196,34 +19196,62 @@ function graphInput(q, i, f, k, vals, reveal, save) {
   const F = SKETCH[f.family], size = Math.min(380, Math.max(260, contentWidth() - 20));
   const cv = makeCanvas(size, f.win.hFrac ? Math.round(size * f.win.hFrac) : size); cv.style.touchAction = 'none'; cv.style.cursor = reveal ? 'default' : 'crosshair'; cv.style.border = '1px solid var(--line)'; cv.style.borderRadius = '8px'; cv.style.background = '#fff';
   let pts = skParse(vals[k]), style = skStyle(vals[k]);
+  /* the student can drag the empty grid to move it, pinch (or ctrl+scroll) to zoom, or use ＋ / − / Reset.
+     Points still snap to whole numbers; the answer is checked the same way. (Not for polar grids.) */
+  let view = null, zoomAt = () => {};
+  const canView = !f.win.polar;
+  const fv = () => (view ? { ...f, win: { ...f.win, xr: view.xr, yr: view.yr } } : f);
   const msg = el('div', { class: 'small', style: 'margin:4px 0' });
   const showKey = reveal && !state.teacher;
   const redraw = () => {
     const good = skMatch(f.family, pts, q.fr._target, f.win, F.style ? style : undefined) || (!!q.fr._alt && skMatch(f.family, pts, q.fr._alt, f.win));
-    skDraw(cv, f, pts, showKey && !good ? (f.family === 'vec' || f.family === 'ineq' ? skParse(q.fr.key[0]) : q.fr._target || null) : null, style);
+    skDraw(cv, fv(), pts, showKey && !good ? (f.family === 'vec' || f.family === 'ineq' ? skParse(q.fr.key[0]) : q.fr._target || null) : null, style);
     if (styleBtns) styleBtns.forEach(([b, v]) => { b.style.background = style === v ? 'var(--accent)' : '#fff'; b.style.color = style === v ? '#fff' : 'var(--accent)'; });
-    msg.textContent = reveal ? (state.teacher ? 'Correct graph.' : good ? '' : 'Your graph is blue; the correct graph is light green.') : pts.length < F.roles.length ? `Click to place ${F.roles[pts.length]}.${pts.length ? ' Drag a point to move it.' : ''}` : F.style && !style ? (F.styleMsg || 'Now choose Solid line or Dashed line.') : 'Drag a point to move it, or use Undo.';
+    msg.textContent = reveal ? (state.teacher ? 'Correct graph.' : good ? '' : 'Your graph is blue; the correct graph is light green.') : pts.length < F.roles.length ? `Click to place ${F.roles[pts.length]}.${pts.length ? ' Drag a point to move it.' : ''}` : F.style && !style ? (F.styleMsg || 'Now choose Solid line or Dashed line.') : 'Drag a point to move it, or use Undo. Drag the empty grid to move the view; pinch or use ＋ / − to zoom.';
   };
   const commit = () => { vals[k] = pts.map((p) => p.join(',')).join(';') + (F.style && style ? '|' + style : ''); save(); redraw(); };
   const styleBtns = F.style ? (F.styleOpts || [['Solid line', 'solid'], ['Dashed line', 'dashed']]).map(([t, v]) => [el('button', { class: 'btn secondary', type: 'button', style: 'margin:0;padding:5px 12px;font-size:14px', onclick: () => { if (!reveal) { style = v; commit(); } } }, t), v]) : null;
   if (!reveal) {
     let drag = -1, moved = false;
-    const at = (e) => { const r = cv.getBoundingClientRect(), T = skTransform(cv, f.win); const px = ((e.clientX - r.left) * cv._w) / r.width, py = ((e.clientY - r.top) * cv._h) / r.height; const [sx, sy] = f.win.snap ? f.win.snap(T.ix(px), T.iy(py)) : [Math.round(T.ix(px)), Math.round(T.iy(py))]; return [sx, sy, px, py, T]; };
-    const inWin = (x, y) => x >= f.win.xr[0] && x <= f.win.xr[1] && y >= f.win.yr[0] && y <= f.win.yr[1];
+    const at = (e) => { const r = cv.getBoundingClientRect(), T = skTransform(cv, fv().win); const px = ((e.clientX - r.left) * cv._w) / r.width, py = ((e.clientY - r.top) * cv._h) / r.height; const [sx, sy] = f.win.snap ? f.win.snap(T.ix(px), T.iy(py)) : [Math.round(T.ix(px)), Math.round(T.iy(py))]; return [sx, sy, px, py, T]; };
+    const inWin = (x, y) => { const w = fv().win; return x >= w.xr[0] && x <= w.xr[1] && y >= w.yr[0] && y <= w.yr[1]; };
+    const local = (e) => { const b = cv.getBoundingClientRect(); return [((e.clientX - b.left) * cv._w) / b.width, ((e.clientY - b.top) * cv._h) / b.height]; };
+    zoomAt = (fac, px = cv._w / 2, py = cv._h / 2) => {
+      const w = fv().win, T = skTransform(cv, w), span = Math.max(w.xr[1] - w.xr[0], w.yr[1] - w.yr[0]) * fac; if (span < 4 || span > 60) return;
+      const dx = T.ix(px), dy = T.iy(py); view = { xr: [dx - (dx - w.xr[0]) * fac, dx + (w.xr[1] - dx) * fac], yr: [dy - (dy - w.yr[0]) * fac, dy + (w.yr[1] - dy) * fac] }; redraw();
+    };
+    const ptrs = new Map(); let pend = null, panning = false, pinch0 = 0;
     cv.addEventListener('pointerdown', (e) => {
       const [x, y, px, py, T] = at(e); moved = false;
+      if (canView) { ptrs.set(e.pointerId, local(e)); if (ptrs.size === 2) { drag = -1; pend = null; panning = false; const [a, b] = [...ptrs.values()]; pinch0 = Math.hypot(a[0] - b[0], a[1] - b[1]); try { cv.setPointerCapture(e.pointerId); } catch {} return; } }
       drag = pts.findIndex(([a, b]) => Math.hypot(T.X(a) - px, T.Y(b) - py) < 14);
       if (drag >= 0) { try { cv.setPointerCapture(e.pointerId); } catch {} return; }
-      if (pts.length < F.roles.length && inWin(x, y)) { pts.push([x, y]); commit(); }
+      if (!canView) { if (pts.length < F.roles.length && inWin(x, y)) { pts.push([x, y]); commit(); } return; }
+      pend = { x, y, p: local(e) }; panning = false; try { cv.setPointerCapture(e.pointerId); } catch {} // a tap places a point; a drag moves the grid
     });
-    cv.addEventListener('pointermove', (e) => { if (drag < 0) return; const [x, y] = at(e); if (inWin(x, y) && (x !== pts[drag][0] || y !== pts[drag][1])) { pts[drag] = [x, y]; moved = true; redraw(); } });
-    const end = () => { if (drag >= 0 && moved) commit(); else if (drag >= 0 && pts.length < F.roles.length) { pts.push(pts[drag].slice()); commit(); } drag = -1; }; // a click on a point already placed adds another point there (two lines can share a point)
-    cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+    cv.addEventListener('pointermove', (e) => {
+      if (canView && ptrs.has(e.pointerId)) {
+        const p = local(e), last = ptrs.get(e.pointerId); ptrs.set(e.pointerId, p);
+        if (ptrs.size === 2) { const [a, b] = [...ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch0 && d) { e.preventDefault(); zoomAt(pinch0 / d, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); } pinch0 = d; return; }
+        if (pend && (panning || Math.hypot(p[0] - pend.p[0], p[1] - pend.p[1]) > 6)) {
+          panning = true; e.preventDefault(); const w = fv().win, T = skTransform(cv, w), sc = T.X(1) - T.X(0), dx = (p[0] - last[0]) / sc, dy = (p[1] - last[1]) / sc;
+          view = { xr: [w.xr[0] - dx, w.xr[1] - dx], yr: [w.yr[0] + dy, w.yr[1] + dy] }; redraw(); return;
+        }
+      }
+      if (drag < 0) return; const [x, y] = at(e); if (inWin(x, y) && (x !== pts[drag][0] || y !== pts[drag][1])) { pts[drag] = [x, y]; moved = true; redraw(); } });
+    const end = (e) => {
+      if (canView && e) { ptrs.delete(e.pointerId); if (ptrs.size) return; pinch0 = 0; if (pend && !panning && pts.length < F.roles.length && inWin(pend.x, pend.y)) { pts.push([pend.x, pend.y]); commit(); } pend = null; panning = false; }
+      if (drag >= 0 && moved) commit(); else if (drag >= 0 && pts.length < F.roles.length) { pts.push(pts[drag].slice()); commit(); } drag = -1; }; // a click on a point already placed adds another point there (two lines can share a point)
+    cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', (e) => { pend = null; end(e); });
+    if (canView) cv.addEventListener('wheel', (e) => { if (!e.ctrlKey) return; e.preventDefault(); const [px, py] = local(e); zoomAt(e.deltaY > 0 ? 1.12 : 1 / 1.12, px, py); }, { passive: false });
   }
   redraw();
   const btns = reveal ? (styleBtns ? el('div', { style: 'display:flex;gap:8px;margin-top:6px' }, ...styleBtns.map(([b]) => { b.disabled = true; return b; })) : '') : el('div', { style: 'display:flex;gap:8px;margin-top:6px;flex-wrap:wrap' }, ...(styleBtns ? styleBtns.map(([b]) => b) : []),
     el('button', { class: 'btn secondary', type: 'button', style: 'margin:0;padding:5px 12px;font-size:14px', onclick: () => { pts.pop(); commit(); } }, 'Undo'),
-    el('button', { class: 'btn secondary', type: 'button', style: 'margin:0;padding:5px 12px;font-size:14px', onclick: () => { pts = []; commit(); } }, 'Clear'));
+    el('button', { class: 'btn secondary', type: 'button', style: 'margin:0;padding:5px 12px;font-size:14px', onclick: () => { pts = []; commit(); } }, 'Clear'),
+    ...(canView ? [el('button', { class: 'btn secondary', type: 'button', title: 'Zoom in', style: 'margin:0;padding:5px 12px;font-size:14px', onclick: () => zoomAt(1 / 1.5) }, '＋'),
+      el('button', { class: 'btn secondary', type: 'button', title: 'Zoom out (see more of the grid)', style: 'margin:0;padding:5px 12px;font-size:14px', onclick: () => zoomAt(1.5) }, '−'),
+      el('button', { class: 'btn secondary', type: 'button', title: 'Back to the starting view', style: 'margin:0;padding:5px 12px;font-size:14px', onclick: () => { view = null; redraw(); } }, '⟲ Reset')] : []));
   return el('div', { class: 'sketch', style: 'margin-top:6px' }, el('div', { class: 'small', style: 'margin-bottom:4px' }, `Place ${F.roles.join(', then ')}. Points snap to the ${f.win.polar ? `polar grid (whole-number r, θ in steps of ${f.win.deg ? '15°' : 'π/12'})` : 'grid'}.`), cv, msg, btns);
 }
 // a sketch question: q.sketch keeps it free response in every format
@@ -43271,6 +43299,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-03', text: 'Graphing questions (where students place the points, like Algebra I 3.8 “Graph and find the range”) can now be moved and zoomed: tap to place a point as before, drag the empty grid to slide it, pinch on the trackpad or touchscreen to zoom, or use ＋, −, and ⟲ Reset. Points still snap to the grid and are checked the same way.' },
   { date: '2026-12-03', text: 'Graphs on assignment questions can now be moved and zoomed: students drag the graph to slide it around, pinch on the trackpad (or touchscreen) to zoom, or use the ＋, −, and ⟲ Reset buttons under it. The grid numbers adjust as they zoom. Their own ✎ Draw marks go with the starting view, so turning on Draw puts the graph back first.' },
   { date: '2026-12-03', text: 'Every picture and graph on an assignment question now has a 🔍 Zoom button (next to ✎ Draw). It shows the picture as big as the screen allows, still sharp, with the student’s own drawing on it; tap ✕ Close, tap outside it, or press Esc to go back. It doesn’t count as leaving the page. Also, the graphs in Algebra I 3.8 “find the value of h, k, or a” are drawn bigger, with a wider window (−10 to 10 on both axes).' },
   { date: '2026-12-03', text: 'When a student taps Submit, the site now asks “Are you sure you want to submit?” (and says how many questions are still unanswered, if any). They tap Yes, submit or Go back. When a timed assignment runs out of time, it still turns in on its own without asking.' },
