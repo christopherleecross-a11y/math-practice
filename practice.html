@@ -10265,6 +10265,7 @@ function drawFigure(cv, fig) {
       }
       if (!best) { const p = VEC.add(mid, VEC.mul(nrm, 12 + tw / 2)); best = [Math.min(Math.max(p[0], tw / 2 + 4), W - tw / 2 - 4), Math.min(Math.max(p[1], 10), H - 24)]; }
       placed.push({ x: best[0], y: best[1], w: tw, h: 16 });
+      if (/=/.test(t)) { ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillRect(best[0] - tw / 2 - 3, best[1] - 9, tw + 6, 18); } // a named length ("PQ = 24.5"): readable even next to a line
       ctx.fillStyle = blue; ctx.fillText(t, best[0], best[1]);
     });
   });
@@ -14341,10 +14342,10 @@ TEMPLATES.g75IsoAngles = (r) => {
 TEMPLATES.g75Midseg = (r) => {
   const N = pickLetters(r, 6), [A, B, C, D, M, Q] = N, b1 = ri(r, 8, 30), b2 = ri(r, 4, b1 - 2), mid = (b1 + b2) / 2, findMid = r() < 0.55;
   const P = [[0, 0], [7, 0], [5.4, 3], [1.4, 3]], Mp = VEC.mul(VEC.add(P[0], P[3]), 0.5), Np = VEC.mul(VEC.add(P[1], P[2]), 0.5);
-  const polys = [{ group: 'g', pts: P, names: [A, B, C, D], slab: [findMid ? String(b1) : '', '', String(b2), ''], par: [1, 0, 1, 0] }, { group: 'g', pts: [Mp, Np], names: [M, Q], slab: [findMid ? '' : fmt(mid), ''] },
+  const polys = [{ group: 'g', pts: P, names: [A, B, C, D], slab: [findMid ? `${A}${B} = ${b1}` : '', '', `${D}${C} = ${b2}`, ''], par: [1, 0, 1, 0] }, { group: 'g', pts: [Mp, Np], names: [M, Q], slab: [findMid ? '' : `${M}${Q} = ${fmt(mid)}`, ''] },
     { pts: [P[0], Mp], ticks: [1, 0] }, { pts: [Mp, P[3]], ticks: [1, 0] }, { pts: [P[1], Np], ticks: [2, 0] }, { pts: [Np, P[2]], ticks: [2, 0] }];
   const ans = findMid ? mid : b1, what = findMid ? `${M}${Q}` : `${A}${B}`;
-  return { topic: 'Midsegment of a trapezoid', stem: `Find ${what} in trapezoid ${A}${B}${C}${D}, where ${SEG(M + Q)} is the midsegment.`, ...g6Choices(r, ans, (x) => fmt(x)), fr: FR.num(`${what} =`, ans),
+  return { topic: 'Midsegment of a trapezoid', stem: `Find ${what} in trapezoid ${A}${B}${C}${D}, where ${SEG(M + Q)} is the midsegment, ${findMid ? `${A}${B} = ${b1}` : `${M}${Q} = ${fmt(mid)}`}, and ${D}${C} = ${b2}.`, ...g6Choices(r, ans, (x) => fmt(x)), fr: FR.num(`${what} =`, ans),
     ...(() => { const T = g7Turn(N.join('') + b1 + b2, polys, [420, 260]); return { draw: g7Fig(T.polys), size: T.size }; })(),
     solution: findMid ? `The midsegment is half the sum of the bases: ${M}${Q} = (${b1} + ${b2}) ÷ 2 = ${fmt(mid)}` : `${M}${Q} = (${A}${B} + ${D}${C}) ÷ 2, so ${fmt(mid)} = (${A}${B} + ${b2}) ÷ 2 → ${A}${B} = 2(${fmt(mid)}) − ${b2} = ${b1}` };
 };
