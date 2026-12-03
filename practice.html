@@ -1249,7 +1249,7 @@ function drawPlot(cv, o) {
   if (y0 <= 0 && y1 >= 0) { ctx.beginPath(); ctx.moveTo(X(x0), Y(0)); ctx.lineTo(X(x1), Y(0)); ctx.stroke(); }
   if (x0 <= 0 && x1 >= 0) { ctx.beginPath(); ctx.moveTo(X(0), Y(y0)); ctx.lineTo(X(0), Y(y1)); ctx.stroke(); }
   ctx.fillStyle = '#5c5a55'; ctx.font = '11px Times, serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-  const lab = step * (Math.max(x1 - x0, y1 - y0) > 24 ? 2 : 1);
+  const lab = o.labStep || step * (Math.max(x1 - x0, y1 - y0) > 24 ? 2 : 1); // labStep: number every 2nd line, grid every line
   for (let k = Math.ceil(x0 / lab) * lab; k <= x1; k += lab) if (k) ctx.fillText(fmt(k), X(k), Math.min(Math.max(Y(0), Y(y1)), Y(y0) - 14) + 3);
   ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
   for (let k = Math.ceil(y0 / lab) * lab; k <= y1; k += lab) if (k) ctx.fillText(fmt(k), Math.min(Math.max(X(0), X(x0) + 14), X(x1)) - 3, Y(k));
@@ -22304,7 +22304,7 @@ TEMPLATES.a38Value = (r) => {
   const g = kind === 'h' ? (x) => Math.abs(x - val) : kind === 'k' ? (x) => Math.abs(x) + val : (x) => val * Math.abs(x);
   const lab = kind === 'h' ? 'g(x) = |x − h|' : kind === 'k' ? 'g(x) = |x| + k' : 'g(x) = a|x|';
   const P = kind === 'a' ? [2, val * 2] : kind === 'h' ? [val, 0] : [0, val];
-  return a1numQ(r, { topic: 'Absolute value functions', stem: `The graphs of f(x) = |x| (gray) and ${lab} (blue) are shown. Find the value of ${kind}.`, val, label: `${kind} =`, draw: plotQ({ xr: [-6, 6], yr: [-6, 6], curves: [{ f: (x) => Math.abs(x), color: '#a9a49a' }, { f: g }], pts: [{ p: P, label: a3P(P) }] }), size: [420, 420], wrongs: [-val, kind === 'a' ? 1 / val : val + 1],
+  return a1numQ(r, { topic: 'Absolute value functions', stem: `The graphs of f(x) = |x| (gray) and ${lab} (blue) are shown. Find the value of ${kind}.`, val, label: `${kind} =`, draw: plotQ({ xr: [-10, 10], yr: [-10, 10], step: 1, labStep: 2, curves: [{ f: (x) => Math.abs(x), color: '#a9a49a' }, { f: g }], pts: [{ p: P, label: a3P(P) }] }), size: [480, 480], wrongs: [-val, kind === 'a' ? 1 / val : val + 1],
     solution: kind === 'h' ? `The vertex moved to (${val}, 0): h = ${val}.` : kind === 'k' ? `The vertex moved to (0, ${val}): k = ${val}.` : `At x = 2, g(2) = ${fracT(val * 2)} while f(2) = 2, so a = ${fracT(val)}.` });
 };
 TEMPLATES.a38Vertex = (r) => {
@@ -43208,7 +43208,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
-  { date: '2026-12-03', text: 'Every picture and graph on an assignment question now has a 🔍 Zoom button (next to ✎ Draw). It shows the picture as big as the screen allows, still sharp, with the student’s own drawing on it; tap ✕ Close, tap outside it, or press Esc to go back. It doesn’t count as leaving the page. Also, the graphs in Algebra I 3.8 “find the value of h, k, or a” are drawn bigger.' },
+  { date: '2026-12-03', text: 'Every picture and graph on an assignment question now has a 🔍 Zoom button (next to ✎ Draw). It shows the picture as big as the screen allows, still sharp, with the student’s own drawing on it; tap ✕ Close, tap outside it, or press Esc to go back. It doesn’t count as leaving the page. Also, the graphs in Algebra I 3.8 “find the value of h, k, or a” are drawn bigger, with a wider window (−10 to 10 on both axes).' },
   { date: '2026-12-03', text: 'When a student taps Submit, the site now asks “Are you sure you want to submit?” (and says how many questions are still unanswered, if any). They tap Yes, submit or Go back. When a timed assignment runs out of time, it still turns in on its own without asking.' },
   { date: '2026-12-02', text: 'Results dashboard (and crossword Results): a new 🔢 Sylogist order button lists the scores sorted by last name, the same order as the Sylogist gradebook, so you can type them straight down the column. It’s for computers where the Fill Sylogist bookmark is blocked, like district-managed school computers.' },
   { date: '2026-12-01', text: 'Build an assignment has a 🆕 New assignment button at the top. Tap it (twice, if there’s something in the builder) to clear the questions, title, and settings and start fresh. Assignments you already made and their links don’t change.' },
