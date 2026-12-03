@@ -6,7 +6,7 @@ Starts a local web server, then:
   4. the Interactives page lists them, and each interactive opens and can be dragged with no errors
   5. a lesson plan, the crossword page, and the student Notes code load with no errors
 Exits with an error (so the update is not published) if anything fails."""
-import os, re, subprocess, sys, threading, http.server, functools, tempfile
+import os, re, json, subprocess, sys, threading, http.server, functools, tempfile
 from playwright.sync_api import sync_playwright
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 fails = []
@@ -68,6 +68,13 @@ with sync_playwright() as p:
     if n < 100: fail(f'only {n} lesson plans loaded')
     pg.goto(BASE + 'crossword.html'); pg.wait_for_timeout(1200); page_errors('crossword.html')
     print('5. lesson plans and crossword loaded', flush=True)
+    # every practice video must still match the problem it was made from (if a question's wording changes, rebuild with walks/pvbuild.py)
+    import glob as _g
+    vids = [[f.split('pv-')[1], v['tpl'], v['seed'], v.get('stem', '')] for f in _g.glob(os.path.join(ROOT, 'walks', 'pv-*.json')) for v in json.load(open(f, encoding='utf-8'))]
+    pg.goto(BASE + 'practice.html'); pg.wait_for_timeout(1500)
+    badv = pg.evaluate("""(vs) => vs.filter(([f, t, s, st]) => { try { const q = TEMPLATES[t](mulberry32(s)); return String(q._stem0 || q.stem) !== st; } catch (e) { return true; } }).map((x) => x.join(' ').slice(0, 120))""", vids)
+    for x in badv[:10]: fail(f'practice video no longer matches its question (run walks/pvbuild.py): {x}')
+    print(f'6. {len(vids)} practice videos match their questions', flush=True)
     b.close()
 srv.shutdown()
 if fails: print(f'\n{len(fails)} problem(s): not publishing.'); sys.exit(1)
