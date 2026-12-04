@@ -10231,7 +10231,7 @@ function drawFigure(cv, fig) {
         }
       }
       const o = VEC.add(v, VEC.mul(dirN, 17));
-      ctx.fillStyle = ink; ctx.fillText(nm, o[0], o[1]); placed.push({ x: o[0], y: o[1], w: 14, h: 18 });
+      ctx.fillStyle = ink; ctx.fillText(nm, o[0], o[1]); placed.push({ x: o[0], y: o[1], w: 14, h: 18, kind: 'vertex', t: nm, at: v });
     });
   });
   // side labels (outside each polygon)
@@ -10263,9 +10263,16 @@ function drawFigure(cv, fig) {
         }
         if (best && clear(best[0], best[1], tw, 16) && !onLine(best)) break;
       }
-      if (!best) { const p = VEC.add(mid, VEC.mul(nrm, 12 + tw / 2)); best = [Math.min(Math.max(p[0], tw / 2 + 4), W - tw / 2 - 4), Math.min(Math.max(p[1], 10), H - 24)]; }
-      placed.push({ x: best[0], y: best[1], w: tw, h: 16 });
-      if (/=/.test(t)) { ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillRect(best[0] - tw / 2 - 3, best[1] - 9, tw + 6, 18); } // a named length ("PQ = 24.5"): readable even next to a line
+      let good = !!best && clear(best[0], best[1], tw, 16) && !onLine(best) && nearest(best), onSeg = false;
+      if (!good && n === 2 && /=/.test(t)) { // a named lone segment (a midsegment): just past one end, in line with it
+        const dir = VEC.norm(VEC.sub(w, v));
+        for (const [e, sg] of [[w, 1], [v, -1]]) { const p = VEC.add(e, VEC.mul(dir, sg * (Math.abs(dir[0]) * tw / 2 + Math.abs(dir[1]) * 9 + 12)));
+          if (p[0] - tw / 2 < 4 || p[0] + tw / 2 > W - 4 || p[1] < 10 || p[1] > H - 24) continue;
+          if (clear(p[0], p[1], tw, 16) && !onLine(p)) { best = p; good = true; break; } }
+      }
+      if (!good) { best = mid; onSeg = true; } // no clear spot beside it: right on its own segment, on a white box, so it can't belong to anything else
+      placed.push({ x: best[0], y: best[1], w: tw, h: 16, kind: 'side', t, own: [v, w], onSeg });
+      if (/=/.test(t) || onSeg) { ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillRect(best[0] - tw / 2 - 3, best[1] - 9, tw + 6, 18); } // a named length ("PQ = 24.5"): readable even next to a line
       ctx.fillStyle = blue; ctx.fillText(t, best[0], best[1]);
     });
   });
@@ -10303,7 +10310,7 @@ function drawFigure(cv, fig) {
         }
       }
       best = best || VEC.add(v, VEC.mul(bis, start));
-      placed.push({ x: best[0], y: best[1], w: tw, h: 16 });
+      placed.push({ x: best[0], y: best[1], w: tw, h: 16, kind: 'angle', t, at: v, leader: !!leader });
       if (leader) {
         const dir = VEC.norm(VEC.sub(leader, best));
         const from = VEC.add(best, [dir[0] * (tw / 2 + 3), dir[1] * 11]);
@@ -10321,6 +10328,7 @@ function drawFigure(cv, fig) {
     });
   });
   (fig.texts || []).forEach(({ p, t }) => { const q = X(p); ctx.font = '16px Times, serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = blue; ctx.fillText(t, q[0], q[1]); });
+  if (window.__figAudit) window.__figAudit.push({ W, H, placed: placed.filter((b) => b.kind), segs: polys.flatMap((Q) => Q.c.map((a, j) => (Q.c.length === 2 && j === 1 ? null : [a, Q.c[(j + 1) % Q.c.length]])).filter(Boolean)) }); // tests/site-check.py: labels on lines
   if (fig.note) { ctx.textAlign = 'left'; ctx.fillStyle = '#6b6a64'; ctx.font = 'italic 13px Times, serif'; ctx.fillText('Note: Figure not necessarily drawn to scale.', 10, H - 10); }
 }
 
@@ -39729,6 +39737,21 @@ function dashAssignment(a) {
       const box = SYLOGIST.orderPanel(rows, `${a.title}${DASH.period ? ' · ' + DASH.period + ' period' : ''}`, DASH.period ? '' : 'This is every period together; pick a period above to match one gradebook.');
       box.classList.add('sylo-order'); e.target.closest('div').after(box);
     } }, '🔢 Sylogist order') : ''));
+  /* ⚑ worth a look: a high score (90%+) that came much faster than the class's usual time, or that was turned in during class
+     after being started somewhere else (opened at home or in another period, then just submitted in class). Never changes a grade. */
+  const medMin = (() => { const m = best.map((r) => +r.minutes).filter((x) => x > 0).sort((x, y) => x - y); return m.length >= 5 ? m[Math.floor(m.length / 2)] : 0; })();
+  const flagWhy = (r) => {
+    if (!(r.pct >= 0.9)) return '';
+    const why = [], mins = +r.minutes || 0, end = new Date(r.t || r.lastT), start = new Date((r.t || r.lastT) - mins * 60000);
+    if (medMin && mins > 0 && mins < 0.35 * medMin) why.push(`Finished in ${fmt(mins)} min; the usual time on this one is about ${fmt(medMin)} min.`);
+    const n = parseInt(String(r.period), 10), bell = n ? postTimeFor(n) : '';
+    if (bell) {
+      const [hh, mm] = bell.split(':').map(Number), cls = new Date(end); cls.setHours(hh, mm, 0, 0);
+      const inClass = end >= cls - 5 * 60000 && end <= +cls + 50 * 60000, sameDay = start.toDateString() === end.toDateString();
+      if (inClass && (start < cls - 5 * 60000 || !sameDay)) why.push(`Turned in during class, but first opened ${sameDay ? 'earlier that day' : 'on ' + start.toLocaleDateString(undefined, { weekday: 'short', month: 'numeric', day: 'numeric' })} at ${start.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}, before class started.`);
+    }
+    return why.join(' ');
+  };
   if (!best.length) scard.append(el('p', {}, 'Nobody has turned this in yet.'));
   else scard.append(dashTable([
     { k: 'name', t: 'Student', sort: byStudent, show: (r) => linkBtn(r.name, () => { DASH.student = { period: r.period, name: r.name }; dashRender(); }) },
@@ -39739,11 +39762,15 @@ function dashAssignment(a) {
     { k: 'minutes', t: 'Minutes', desc: true },
     { k: 'away', t: 'Left tab', desc: true, bg: (r) => (r.away >= 3 ? '#fbf1dc' : '') },
     { k: 'hints', t: 'Help used', desc: true, sort: (r) => parseDetail(r.detail).filter((d) => d.hint).length, show: (r) => parseDetail(r.detail).filter((d) => d.hint).length || '' },
+    { k: 'flag', t: '⚑ Look', desc: true, sort: (r) => (flagWhy(r) ? 1 : 0), bg: (r) => (flagWhy(r) ? '#fbf1dc' : ''), show: (r) => { const w = flagWhy(r); return w ? el('span', { title: w, style: 'cursor:help;font-weight:700;color:#9a5b00' }, '⚑') : ''; } },
     { k: 'work', t: 'Work', sort: (r) => (r.work ? 1 : 0), show: (r) => (r.work ? el('a', { href: r.work, target: '_blank', rel: 'noopener', style: 'color:var(--accent)' }, 'View') : '') },
     { k: 'grade', t: '', sort: () => 0, show: (r) => adjustBtn(r) },
     { k: 'reset', t: '', sort: () => 0, show: (r) => resetBtn(r) },
   ], best));
   if (window.SYLOGIST) scard.append(SYLOGIST.installCard('small'));
+  if (best.some((r) => flagWhy(r))) scard.append(el('div', { style: 'margin-top:12px;padding:10px 12px;border-radius:8px;background:#fbf1dc' }, el('strong', {}, '⚑ Worth a look'),
+    ...best.filter((r) => flagWhy(r)).map((r) => el('div', { style: 'margin-top:4px' }, el('strong', {}, r.name), ` (${r.period}, ${pctT(r.pct)}): ${flagWhy(r)}`))));
+  if (best.some((r) => flagWhy(r))) scard.append(el('p', { class: 'small', style: 'margin-top:6px;color:#9a5b00' }, '⚑ Look: a score of 90% or more that came much faster than most students took, or that was turned in during class after being opened somewhere else first (like at home). It isn’t proof of anything and never changes a grade; it’s just worth a closer look, like having the student work a new version in front of you.'));
   if (best.some(dashLate)) scard.append(el('p', { class: 'small', style: 'margin-top:10px;color:#b42318' }, 'Red rows: the student first turned it in after the Classroom due date for their period. Hover a red row to see the due date.'));
   app.append(scard);
   if (best.length) app.append(dashReteach(a.rows, 'on this assignment'));
@@ -43299,6 +43326,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-04', text: 'Results dashboard: a new ⚑ Look column marks a score of 90% or more that came much faster than the class usually takes, or that was turned in during class after being opened somewhere else first (like at home the night before). It isn’t proof and never changes a grade; it’s a reason to take a closer look.' },
   { date: '2026-12-03', text: 'Graphing questions (where students place the points, like Algebra I 3.8 “Graph and find the range”) can now be moved and zoomed: tap to place a point as before, drag the empty grid to slide it, pinch on the trackpad or touchscreen to zoom, or use ＋, −, and ⟲ Reset. Points still snap to the grid and are checked the same way.' },
   { date: '2026-12-03', text: 'Graphs on assignment questions can now be moved and zoomed: students drag the graph to slide it around, pinch on the trackpad (or touchscreen) to zoom, or use the ＋, −, and ⟲ Reset buttons under it. The grid numbers adjust as they zoom. Their own ✎ Draw marks go with the starting view, so turning on Draw puts the graph back first.' },
   { date: '2026-12-03', text: 'Every picture and graph on an assignment question now has a 🔍 Zoom button (next to ✎ Draw). It shows the picture as big as the screen allows, still sharp, with the student’s own drawing on it; tap ✕ Close, tap outside it, or press Esc to go back. It doesn’t count as leaving the page. Also, the graphs in Algebra I 3.8 “find the value of h, k, or a” are drawn bigger, with a wider window (−10 to 10 on both axes).' },
@@ -43447,6 +43475,7 @@ function helpScreen(open) {
       OL(['Open the ', B('Results dashboard'), ' tab. Search by assignment or student (for example ', el('i', {}, '7.3'), ' or ', el('i', {}, 'Smith'), ').'],
         ['Click an assignment to see each student’s score and which questions the class missed. ', B('Red bars are the ones to reteach.')],
         ['Click a student for their history and a printable progress report. Pick a period to print reports for the whole class.'],
+        [B('⚑ Look'), ' (on an assignment’s student list): marks a score of 90% or more that came much faster than the class usually takes, or that was turned in during class after being opened somewhere else first. The box under the list says why. It isn’t proof and never changes a grade.'],
         [B('📋 Scores by standard'), ' (below the assignment list) shows each Oklahoma standard with the percent right, for every period side by side, priority standards (★) first. Click a standard to read it and see the students below 70% on it. Pick a student to see their own standards.'],
         [B('📋 Copy for Sylogist'), ' (on an assignment, above the student list) copies the scores; then open that assignment’s column in Sylogist and click your ', B('Fill Sylogist'), ' bookmark. It fills in the students it finds on that page and lists any it couldn’t match. You can copy all periods at once and fill each class’s page in turn, or pick a period first for a shorter list. It never saves; look it over and save in Sylogist. (To get the bookmark, see the box below the student list.) On a school computer where the bookmark does nothing (the district blocks bookmarks that run code), click ', B('🔢 Sylogist order'), ' instead: pick a period, and it lists the scores sorted by last name, the same order as the gradebook, to type straight down the column.'],
         [B('🎯 ACT practice on their own'), ' (below Problem reports): students can start ACT practice themselves from the front page of the student link: a topic (10 questions, with help), a quick quiz (15 questions, 17 minutes), or a practice test (45 questions, 50 minutes, like the Enhanced ACT). It’s never graded or sent to Classroom; scores go to an ACT Practice tab in your Sheet. This list shows each student’s sessions and rough estimated ACT scores (first, latest, best), and the class’s percent right in each ACT topic.'],

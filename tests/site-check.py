@@ -75,6 +75,10 @@ with sync_playwright() as p:
     badv = pg.evaluate("""(vs) => vs.filter(([f, t, s, st]) => { try { const q = TEMPLATES[t](mulberry32(s)); return String(q._stem0 || q.stem) !== st; } catch (e) { return true; } }).map((x) => x.join(' ').slice(0, 120))""", vids)
     for x in badv[:10]: fail(f'practice video no longer matches its question (run walks/pvbuild.py): {x}')
     print(f'6. {len(vids)} practice videos match their questions', flush=True)
+    # every figure: no length, letter, or angle label on a line, nearer another side than its own, or on top of another label
+    fa = pg.evaluate(open(os.path.join(ROOT, 'tests', 'figure-labels.js'), encoding='utf-8').read())
+    for x in fa['out'][:15]: fail(f'figure label: {x}')
+    print(f"7. {fa['figs']} figures checked for label problems", flush=True)
     b.close()
 srv.shutdown()
 if fails: print(f'\n{len(fails)} problem(s): not publishing.'); sys.exit(1)
