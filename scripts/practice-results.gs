@@ -88,7 +88,7 @@
  * Without the password the script returns nothing, so students can't see anyone's scores. After 10 wrong
  * passwords in 15 minutes it stops answering for 15 minutes. This Sheet still stores everything.
  */
-var SCRIPT_BUILD = '2026-12-07.1'; // which copy this is (Check for updates now shows it)
+var SCRIPT_BUILD = '2026-12-07.2'; // which copy this is (Check for updates now shows it)
 
 
 // Each subject gets its own tab (Geometry, Pre-Calculus, ACT Prep). Created automatically.
@@ -223,6 +223,7 @@ function doPost(e) {
     return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
   }
   if (d.action === 'pace') { let out; try { out = pace_(d); } catch (err) { out = { ok: false, error: String(err) }; } return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON); }
+  if (d.action === 'live') { let out; try { out = live_(d); } catch (err) { out = { ok: false, error: String(err) }; } return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON); }
   if (d.action === 'dashboard') {
     let out;
     try { out = dashboard_(d); } catch (err) { out = { ok: false, error: String(err) }; }
@@ -1515,6 +1516,34 @@ function pace_(d) {
   const items = Object.keys(seen).map(function (k) { return seen[k]; });
   return { ok: true, items: items };
 }
+/* Live class view: who is working right now and how each question is going (never the answers themselves).
+   From the Progress tab, rows saved in the last few hours. Per question: c = right, x = locked out (too many misses),
+   t = checked and missed (still trying), a = answered but not checked, '' = blank. */
+function live_(d) {
+  const bad = teacherAuth_(d); if (bad) return bad;
+  const psh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Progress'), since = Date.now() - Math.max(1, Math.min(12, Number(d.hours) || 3)) * 36e5, rows = [];
+  if (psh && psh.getLastRow() > 1) {
+    psh.getRange(2, 1, psh.getLastRow() - 1, 9).getValues().forEach(function (r) {
+      const t = Number(r[1]) || 0; if (t < since) return;
+      let x = null; try { x = JSON.parse(joinData_(r)); } catch (e) { return; }
+      if (!x || x.reset) return;
+      const sv = x.saved || {}, ans = sv.answers || [], st = sv.status || {}, tries = sv.tries || {};
+      const q = ans.map(function (a, i) {
+        if (st[i] === 'correct') return 'c'; if (st[i] === 'locked') return 'x';
+        if (tries[i] > 0) return 't';
+        const blank = a === null || a === '' || a === undefined || (Array.isArray(a) && !a.some(function (v) { return String(v).trim() !== ''; }));
+        return blank ? '' : 'a';
+      });
+      const k = String(r[0]).split(':');
+      rows.push({ key: String(r[0]), set: k[2] || '', period: String(r[2]), name: String(r[3]), title: String(r[4]), t: t, q: q, correct: typeof x.correct === 'number' ? x.correct : null,
+        away: Number(sv.tabAways) || 0, frozen: !!sv.frozen && !sv.submitted, submitted: !!sv.submitted, started: Number(sv.started) || 0,
+        subPct: sv.submitted && Number(sv.submitted.total) ? Number(sv.submitted.score) / Number(sv.submitted.total) : null,
+        ms: sv.mastery ? { score: Number(sv.mastery.score) || 0, goal: Number(sv.mastery.goal) || 0, n: Number(sv.mastery.n) || 0, right: Number(sv.mastery.right) || 0, log: (sv.mastery.log || []).slice(-12) } : null });
+    });
+  }
+  return { ok: true, rows: rows, now: Date.now() };
+}
+
 function dashboard_(d) {
   const bad = teacherAuth_(d); if (bad) return bad;
   const ss = SpreadsheetApp.getActiveSpreadsheet(), days = Math.max(1, Math.min(400, Number(d.days) || 200));

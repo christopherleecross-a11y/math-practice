@@ -36093,8 +36093,8 @@ function loadCustom() {
   const actKind = ['topic', 'quiz', 'test'].includes(q.get('act')) && SUBJECTS.act ? q.get('act') : null, timeLimit = Math.max(0, Math.min(180, Math.floor(+q.get('time') || 0))) || undefined;
   const leaveLimit = q.has('leave') ? Math.max(0, Math.min(20, Math.floor(+q.get('leave') || 0))) : undefined;
   CUSTOM_KEY = customKeyFor(q);
-  const lockdown = q.get('lock') !== '0';
-  SETS[CUSTOM_KEY] = { ...(actKind ? { act: actKind } : {}), ...(timeLimit ? { time: timeLimit } : {}), subject, title, items, shuffle: shuffleQs, mix, custom: true, retries, checks, bonusPct: bonusPctOf(q), attempts, lockdown, same, hints, more, desmos, shareWork, leaveLimit, redo, gen: q.get('g') === '2' ? 2 : undefined, picks: same ? picksOf(q) : undefined };
+  const lockdown = q.get('lock') !== '0', mastery = [80, 90, 100].includes(+q.get('mastery')) ? +q.get('mastery') : 0;
+  SETS[CUSTOM_KEY] = { ...(actKind ? { act: actKind } : {}), ...(timeLimit ? { time: timeLimit } : {}), subject, title, items, shuffle: shuffleQs, mix, custom: true, mastery, retries, checks, bonusPct: bonusPctOf(q), attempts, lockdown, same, hints, more, desmos, shareWork, leaveLimit, redo, gen: q.get('g') === '2' ? 2 : undefined, picks: same ? picksOf(q) : undefined };
 }
 loadCustom();
 // a link with your own questions (cq…): get them from your Sheet first, then make the assignment and open the page
@@ -36772,6 +36772,7 @@ const settingBase = (setKey, name) => {
   if (name === 'leaveLimit') return CONFIG.LEAVE_LIMIT || 0;
   if (name === 'redo') return CONFIG.REDO === 'missed' ? 'missed' : 'all';
   if (name === 'bonusPct') return CONFIG.BONUS_PERCENT || 5; // percent added for each bonus question answered right
+  if (name === 'mastery') return 0; // practice until a SmartScore goal (built assignments only)
   if (name === 'checks') return CONFIG.CHECKS || 1; // typed-answer questions: Checks allowed on one version before new numbers
   return CONFIG.RETRIES || 0;
 };
@@ -37489,6 +37490,7 @@ async function begin(setKey, period, name, teacher, teacherAttempt = 1, rid = nu
     frozen: !teacher && !saved.submitted && !!saved.frozen, leaveBase: saved.leaveBase || 0, unlocks: saved.unlocks || 0,
     tries, status: { ...(saved.status || {}), ...Object.fromEntries(Object.keys(carried).map((i) => [i, 'kept'])) }, carry: carried, history: saved.history || {}, flash: {}, ai: (!teacher && saved.ai) || {}, proofShown: {},
     drawings: (!teacher && store.get(key + ':draw')) || {}, drawOn: {}, work: (!teacher && store.get(key + ':work')) || {} };
+  if (!teacher && setting(setKey, 'mastery')) masteryInit(saved);
   if (!teacher) { saveState(); store.set(base + ':meta', meta); }
   if (!teacher && state.submitted && !state.submitted.confirmed && !PREVIEW) setTimeout(resendIfMissing, 1500);
   render();
@@ -37500,7 +37502,7 @@ function saveState() {
   const saved = store.get(state.key) || {};
   store.set(state.key, { ...saved, answers: state.answers, started: state.started, tabAways: state.tabAways,
     tries: state.tries, status: state.status, history: state.history, submitted: state.submitted, ai: state.ai, hintUsed: state.hintUsed, exUsed: state.exUsed, sig: state.sig,
-    frozen: state.frozen, leaveBase: state.leaveBase, unlocks: state.unlocks, misses: state.misses });
+    frozen: state.frozen, leaveBase: state.leaveBase, unlocks: state.unlocks, misses: state.misses, ...(state.mastery ? { mastery: state.mastery } : {}) });
 }
 // fingerprint of a question (before any retries), so saved work follows its question if the assignment is edited
 const qSig = (q) => q.tpl + ':' + cyrb53(unM(String(q._stem0 || q.stem)) + '|' + unM((q._choices0 || q.choices || []).join('|'))).toString(36); // _choices0: before the wrong-mode choice, so saved work still matches
@@ -37535,13 +37537,130 @@ function watermarkCss() {
     `transform="rotate(-20 ${w / 2} ${h / 2})" font-family="Arial, sans-serif" font-size="14" font-weight="700" fill="#1d1d1b" fill-opacity="0.09">${esc}</text></svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
+/* ---------- 🎯 Mastery mode (like IXL's SmartScore) ----------
+   A built assignment with mastery=80|90|100: one question at a time, made fresh from the assignment's question types.
+   Right answers raise the SmartScore (by less as it gets higher), misses lower it (by more as it gets higher).
+   The student turns it in any time; reaching the goal is 100%, short of it is the score ÷ the goal. */
+const MASTERY_UP = (s) => (s < 50 ? 10 : s < 70 ? 7 : s < 80 ? 5 : s < 90 ? 3 : 2);
+const MASTERY_DOWN = (s) => (s < 50 ? 3 : s < 70 ? 5 : s < 80 ? 6 : s < 90 ? 7 : 8);
+function masteryQ(n) {
+  const M = state.mastery, pool = state.pool, round = Math.floor(n / pool.length);
+  // each pass through the question types is in a new shuffled order, so every type comes up evenly
+  const order = pool.map((_, k) => k), r = mulberry32(cyrb53(`${state.seedStr}|mastery|round${round}`));
+  for (let k = order.length - 1; k > 0; k--) { const j = Math.floor(r() * (k + 1)); [order[k], order[j]] = [order[j], order[k]]; }
+  const base = pool[order[n % pool.length]];
+  for (let k = 0; k < 10; k++) {
+    try {
+      const rec = recRng(mulberry32(cyrb53(`${state.seedStr}|mastery|${n}|${k}`))), q = applyMode(TEMPLATES[base.tpl](rec), base.fmt);
+      if (!q || (k < 9 && M.lastStem && unM(q.stem) === M.lastStem)) continue;
+      q.tpl = base.tpl; q.fmt = base.fmt; q._rv = rec.vals; modeDistractor(q); accTrim(q);
+      return q;
+    } catch (e) {}
+  }
+  return regenQuestion(state.seedStr, base, 0, n + 1);
+}
+function masteryInit(saved) {
+  const goal = setting(state.setKey, 'mastery');
+  state.pool = state.qs.filter((q) => !q.bonus).map((q) => ({ tpl: q.tpl, fmt: q.fmt }));
+  if (!state.pool.length) return;
+  const M = (state.mastery = { goal, score: 0, n: 0, right: 0, wrong: 0, best: 0, res: null, log: [], ...(saved.mastery || {}), goal });
+  const reopened = !!M.res; M.res = null; // came back after checking one: go on to the next question
+  const q = masteryQ(M.n);
+  state.qs = [q]; state.origQs = [q];
+  state.answers = [saved.mastery && saved.answers && !reopened ? saved.answers[0] ?? null : null];
+  state.status = {}; state.tries = {}; state.misses = {}; state.history = {}; state.carry = {}; state.retries = 0;
+}
+function masteryCard() {
+  const M = state.mastery, pct = Math.min(100, M.score), reached = M.score >= M.goal;
+  const bar = el('div', { style: 'position:relative;height:22px;background:#eee;border-radius:11px;overflow:hidden;margin:8px 0 4px' },
+    el('div', { style: `position:absolute;left:0;top:0;bottom:0;width:${pct}%;background:${reached ? '#2e7d32' : pct >= 70 ? '#c9a227' : '#7a1f2b'};transition:width .4s` }),
+    el('div', { style: `position:absolute;top:0;bottom:0;left:${M.goal}%;border-left:3px dashed #1d1d1b`, title: `Goal: ${M.goal}` }));
+  return el('div', { class: 'card', style: 'text-align:center' },
+    el('div', { class: 'small' }, `🎯 Mastery practice · goal: SmartScore ${M.goal}`),
+    el('div', { style: 'font-size:46px;font-weight:800;line-height:1.1;color:' + (reached ? '#2e7d32' : 'inherit') }, String(M.score)),
+    el('div', { class: 'small' }, 'SmartScore (out of 100)'), bar,
+    el('div', { class: 'small' }, `${M.n} answered · ${M.right} right · ${M.wrong} missed`),
+    el('p', { style: 'margin:8px 0 0' }, reached ? `🎉 You reached your goal of ${M.goal}! Press Submit to turn it in (or keep going to push it higher).`
+      : M.score >= 90 ? 'Challenge zone! Each right answer counts for less now, and a miss costs more. Stay careful.'
+      : 'Answer one question at a time. Right answers raise your score; a miss lowers it a little. Keep going until you reach the goal.'));
+}
+function masteryBar(q, i) {
+  const M = state.mastery, bar = el('div', { class: 'checkbar' });
+  if (state.submitted) return el('span');
+  if (M.res) {
+    const ok = M.res.ok;
+    bar.append(el('span', { class: 'tag ' + (ok ? 'good' : 'bad') }, ok ? `✓ Correct! +${M.res.d}` : `✗ Not quite. −${M.res.d}`));
+    if (!ok) bar.append(el('div', { class: 'small', style: 'margin-top:6px' }, 'Look over the correct answer and the worked solution below, then try the next one.'));
+    const next = el('button', { class: 'btn', type: 'button', style: 'margin-top:10px' }, 'Next question →');
+    next.onclick = masteryNext; bar.append(el('div', {}, next));
+    setTimeout(() => { try { next.focus({ preventScroll: true }); } catch {} }, 50);
+    return bar;
+  }
+  const btn = el('button', { class: 'btn checkbtn', type: 'button' }, 'Check');
+  btn.addEventListener('click', () => { hideVK(); masteryCheck(i); });
+  bar.append(btn); if (state.flash[i]) bar.append(el('div', { class: 'flash' }, state.flash[i]));
+  return bar;
+}
+async function masteryCheck(i) {
+  const M = state.mastery, q = state.qs[i], a = state.answers[i];
+  if (!isAnswered(q, a)) { state.flash[i] = 'Answer the question first, then press Check.'; return rerenderAt(i); }
+  if (q.proofQ) await gradeAllProofs(i);
+  const ok = scoreOf(q, a) === 1, before = M.score;
+  M.score = ok ? Math.min(100, before + MASTERY_UP(before)) : Math.max(0, before - MASTERY_DOWN(before));
+  M.n++; ok ? M.right++ : M.wrong++; M.best = Math.max(M.best, M.score);
+  M.res = { ok, d: Math.abs(M.score - before) }; state.flash[i] = '';
+  state.status[i] = ok ? 'correct' : 'locked';
+  M.log = [...M.log, `${ok ? '✓' : '✗'}${q.tpl}`].slice(-200);
+  saveState(); render();
+  const box = document.getElementById('q0'); if (box) box.scrollIntoView({ block: 'nearest' });
+}
+function masteryNext() {
+  const M = state.mastery;
+  M.lastStem = unM(state.qs[0].stem); M.res = null;
+  state.qs = [masteryQ(M.n)]; state.origQs = state.qs.slice(); state.answers = [null]; state.status = {}; state.flash = {};
+  delete state.drawings['0']; delete state.drawings['L0']; delete state.drawings['w0']; if (state.work) delete state.work[0]; try { saveDrawings(); } catch {}
+  if (MORE[0]) delete MORE[0];
+  saveState(); render(); window.scrollTo(0, 0);
+}
+async function masterySubmit() {
+  const M = state.mastery;
+  if (!confirmArmed) {
+    submitting = true;
+    const ok = M.score >= M.goal ? await askSubmit(0) : confirm(`Your SmartScore is ${M.score}, and the goal is ${M.goal}. If you turn it in now, your grade will be ${Math.round((100 * M.score) / M.goal)}%. Turn it in anyway?`);
+    submitting = false; if (!ok) return;
+  }
+  const score = Math.min(100, Math.round((100 * M.score) / M.goal));
+  state.submitted = { score, total: 100, at: Date.now(), saveStatus: 'wait', smart: M.score };
+  saveState();
+  state.meta.scores[state.attempt - 1] = score; store.set(state.base + ':meta', state.meta);
+  render(); window.scrollTo(0, 0); hideShield();
+  if (inFullscreen()) { const ex = document.exitFullscreen || document.webkitExitFullscreen; try { const p = ex && ex.call(document); if (p && p.catch) p.catch(() => {}); } catch {} }
+  send([]);
+}
+function masteryDetail() {
+  const M = state.mastery, byType = {};
+  M.log.forEach((x) => { const t = x.slice(1), b = (byType[t] = byType[t] || [0, 0]); b[0] += x[0] === '✓' ? 1 : 0; b[1]++; });
+  const name = (t) => ((QUESTION_TYPES.find((x) => x.id === t) || {}).label || t).slice(0, 40);
+  return `🎯 SmartScore ${M.score} (goal ${M.goal}) · ${M.right} right, ${M.wrong} missed of ${M.n}` + (Object.keys(byType).length ? ' · ' + Object.entries(byType).map(([t, [r, n]]) => `${name(t)} ${r}/${n}`).join('; ') : '');
+}
+function masteryResults() {
+  const M = state.mastery, { score, at } = state.submitted;
+  return el('div', { class: 'card' },
+    el('div', { class: 'small' }, '🎯 Mastery practice · your grade'),
+    el('div', { class: 'score' }, `${score}%`),
+    el('div', { style: 'font-weight:600' }, `SmartScore ${state.submitted.smart ?? M.score} · goal ${M.goal}` + ((state.submitted.smart ?? M.score) >= M.goal ? ' · 🎉 goal reached' : '')),
+    el('div', { class: 'small' }, `${M.n} questions · ${M.right} right · ${M.wrong} missed · turned in ${new Date(at).toLocaleString()}`),
+    el('div', { id: 'saveStatus', class: 'status wait' }, ''), el('div', { id: 'workLink', style: 'margin-top:10px' }));
+}
+
 function render() {
   app.innerHTML = '';
   const { qs, answers, submitted, teacher } = state;
   const wm = !teacher && CONFIG.WATERMARK !== false;
   if (wm) app.style.setProperty('--wm', watermarkCss()); else app.style.removeProperty('--wm');
   const W = contentWidth();
-  if (submitted) { app.append(resultsCard()); if (SETS[state.setKey] && SETS[state.setKey].act) app.append(actResults()); }
+  if (submitted) { app.append(resultsCard()); if (SETS[state.setKey] && SETS[state.setKey].act) app.append(actResults()); if (state.mastery) return; }
+  if (state.mastery) app.append(masteryCard());
   if (teacher) app.append(el('div', { class: 'card' }, el('strong', {}, 'Answer key'), el('p', { class: 'small' }, `Version ${state.version}. This is exactly what this student sees.`)));
   qs.forEach((q, i) => {
     const locked = !!state.status[i];
@@ -37549,7 +37668,7 @@ function render() {
       app.append(el('div', { class: 'card bonusintro' }, el('div', { style: 'font-size:20px;font-weight:800;color:#8a6d0f' }, `★ Bonus question${nb === 1 ? '' : 's'}`),
         el('p', { style: 'margin:6px 0 0' }, `${nb === 1 ? 'This one is' : 'These are'} extra credit. A wrong or blank answer costs you nothing. Each one you get right adds `, el('strong', {}, `+${fmt(bp)}%`), ' to your percent.'))); }
     const box = el('div', { class: 'q' + (wm ? ' wm' : '') + (q.bonus ? ' bonus' : ''), id: 'q' + i });
-    box.append(el('div', { class: 'qhead' }, el('span', { class: 'qnum' }, q.bonus ? el('span', { class: 'bonustag' }, '★ BONUS') : '', q.ap ? el('span', { class: 'aptag', title: 'Like the AP® Practice Problems in the textbook' }, 'AP®') : '', (() => { const ct = q.tpl && QUESTION_TYPES.find((x) => x.id === q.tpl); return ct && ct.calc ? el('span', { class: 'calctag' + (ct.calc === 'yes' ? ' yes' : ''), title: ct.calc === 'yes' ? 'A calculator is allowed on this question' : 'Do this question without a calculator' }, ct.calc === 'yes' ? '🖩 Calculator' : 'No calculator') : ''; })(), `Question ${i + 1}`, ACC_ME.read && !state.teacher ? readAloudBtn(q) : ''), el('span', { class: 'qtopic' }, q.topic,
+    box.append(el('div', { class: 'qhead' }, el('span', { class: 'qnum' }, q.bonus ? el('span', { class: 'bonustag' }, '★ BONUS') : '', q.ap ? el('span', { class: 'aptag', title: 'Like the AP® Practice Problems in the textbook' }, 'AP®') : '', (() => { const ct = q.tpl && QUESTION_TYPES.find((x) => x.id === q.tpl); return ct && ct.calc ? el('span', { class: 'calctag' + (ct.calc === 'yes' ? ' yes' : ''), title: ct.calc === 'yes' ? 'A calculator is allowed on this question' : 'Do this question without a calculator' }, ct.calc === 'yes' ? '🖩 Calculator' : 'No calculator') : ''; })(), `Question ${state.mastery ? state.mastery.n + (state.mastery.res ? 0 : 1) : i + 1}`, ACC_ME.read && !state.teacher ? readAloudBtn(q) : ''), el('span', { class: 'qtopic' }, q.topic,
       PREVIEW && !teacher && !submitted ? el('button', { class: 'btn secondary', type: 'button', title: 'Show another version of this question', style: 'margin:0 0 0 10px;padding:2px 10px;font-size:13px;vertical-align:middle', onclick: () => previewNewQ(i) }, '🔄 New version') : '',
       PREVIEW && !teacher ? el('button', { class: 'btn secondary', type: 'button', title: 'Show this question large, for the TV', style: 'margin:0 0 0 6px;padding:2px 10px;font-size:13px;vertical-align:middle', onclick: () => previewTV(i) }, '📺 TV') : '')));
     if (q.bonus) { const bp = setting(state.setKey, 'bonusPct'); box.append(el('div', { class: 'bonusnote' }, `Extra credit: +${fmt(bp)}% added to your score if correct. Nothing is taken off if it’s wrong.`)); }
@@ -38670,6 +38789,7 @@ const perVersion = (q) => (q.mode === 'fr' ? Math.max(1, state.checks || 1) : 1)
 const wrongSoFar = (q, i) => (state.tries[i] || 0) * perVersion(q) + ((state.misses && state.misses[i]) || 0);
 function checkBar(q, i) {
   if (state.teacher) return el('span');
+  if (state.mastery) return masteryBar(q, i);
   const st = state.status[i], used = state.tries[i] || 0;
   const bar = el('div', { class: 'checkbar' });
   if (st === 'kept') { bar.append(el('span', { class: 'tag good' }, `✓ Correct on attempt ${state.carry && state.carry[i] ? state.carry[i].from : ''} — kept`)); return bar; }
@@ -38784,6 +38904,7 @@ function prevTry(i, W) {
 }
 // "5 of 12" (regular questions), plus "· bonus 1 of 2" when there are bonus questions
 function doneText() {
+  if (state.mastery) return `🎯 SmartScore ${state.mastery.score} · goal ${state.mastery.goal}`;
   const reg = [], bon = []; state.qs.forEach((q, n) => (q.bonus ? bon : reg).push(isAnswered(q, state.answers[n])));
   return `${reg.filter(Boolean).length} of ${reg.length} answered` + (bon.length ? ` · ★ ${bon.filter(Boolean).length} of ${bon.length} bonus` : '');
 }
@@ -38835,6 +38956,7 @@ function askSubmit(blanks) {
 async function submit() {
   hideVK();
   if (submitting) return;
+  if (state.mastery) return masterySubmit();
   const blanks = state.qs.filter((q, i) => !q.bonus && !isAnswered(q, state.answers[i])).length; // a blank bonus question is fine
   // "Are you sure?" before turning it in (a student asked for this). Skipped when time runs out (confirmArmed).
   if (!confirmArmed) {
@@ -38924,7 +39046,7 @@ async function sendNow(pts, resend) {
     akey: SETS[state.setKey].custom ? state.setKey : undefined, link: SETS[state.setKey].custom ? (location.origin + location.pathname + location.search).replace(/[?&]preview=1\b/, '') : undefined,
     set: SETS[state.setKey].custom ? 'custom:' + SETS[state.setKey].mix : state.setKey, subject: SETS[state.setKey].act ? 'ACT Practice' : SUBJECTS[SETS[state.setKey].subject] || '', setTitle: SETS[state.setKey].title, period: state.period, name: state.name,
     score: sub.score, total: sub.total, percent: Math.round((100 * sub.score) / sub.total),
-    detail: state.qs.map((q, i) => { const a = state.answers[i];
+    detail: state.mastery ? masteryDetail() : state.qs.map((q, i) => { const a = state.answers[i];
       const nTry = state.retries ? wrongSoFar(q, i) + (pts[i] === 1 ? 1 : 0) : 0, tr = (nTry > 1 ? (pts[i] === 1 ? `(try ${nTry})` : `(${nTry} tries)`) : '') + (state.hintUsed && state.hintUsed[i] ? '(hint)' : '') + (state.exUsed && state.exUsed[i] ? '(example)' : '') + (q.bonus ? '(bonus)' : '');
       if (pts[i] === 1) return `${i + 1}✓${tr}` + (q.proofQ && state.ai[i] && state.ai[i].ai ? '(AI)' : '');
       if (!isAnswered(q, a)) return `${i + 1}✗${tr}–`;
@@ -38934,7 +39056,7 @@ async function sendNow(pts, resend) {
       + (state.unlocks ? ` · locked ${state.unlocks}× for leaving` : '') + detailTypes(state.qs),
     minutes: sub.minutes || 0, tabAways: state.tabAways,
     version: state.version + (state.attempts > 1 ? ` · attempt ${state.attempt} of ${state.attempts}` : ''),
-    work: CONFIG.SEND_WORK ? exportWork(pts) : null,
+    work: CONFIG.SEND_WORK && !state.mastery ? exportWork(pts) : null,
     shareWork: CONFIG.SEND_WORK && setting(state.setKey, 'shareWork') && (state.rid || state.token) ? true : undefined,
   };
   // wait for the Sheet to answer "ok" (an error page or a dropped connection used to look like a save); try again a few times
@@ -39022,6 +39144,7 @@ function refreshStatus() {
   if (st === 'none' || st === 'preview') s.className = 'status wait';
 }
 function resultsCard() {
+  if (state.mastery) return masteryResults();
   const { score, total, at } = state.submitted;
   const multi = state.attempts > 1;
   const scores = (state.meta.scores || []).filter((x) => x !== null && x !== undefined);
@@ -39337,8 +39460,93 @@ function dashLogin(msg, next) {
   pw.focus();
 }
 
+/* ---------- 🟢 Live class: who is working right now and how each question is going (like IXL's Live Classroom) ----------
+   Reads the same saved progress students already send as they work; refreshes every 20 seconds while open. */
+const LIVE = { period: '', title: '', timer: null };
+const livePeriodNow = () => {
+  const now = new Date(); let best = '';
+  for (let n = 1; n <= 8; n++) { const [h, m] = BELL_POST[n].split(':').map(Number), st = new Date(now); st.setHours(h, m, 0, 0); if (now >= st - 5 * 60000 && now <= +st + 50 * 60000) best = `${n}${['th', 'st', 'nd', 'rd'][n] || 'th'}`; }
+  return best;
+};
+async function liveScreen() {
+  clearInterval(LIVE.timer);
+  app.innerHTML = ''; document.getElementById('title').textContent = 'Live class';
+  const head = el('div', { class: 'card' }), body = el('div', {}), stamp = el('span', { class: 'small', style: 'opacity:.7' });
+  const perSel = el('select', { style: 'width:auto' }), asgSel = el('select', { style: 'width:auto;max-width:100%' });
+  const back = el('button', { class: 'btn secondary', type: 'button', style: 'margin-top:0' }, '← Results dashboard');
+  back.onclick = () => { clearInterval(LIVE.timer); dashboard(); };
+  head.append(el('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, back, perSel, asgSel, stamp),
+    el('p', { class: 'small', style: 'margin:8px 0 0' }, 'Each box is a question: ', el('b', { style: 'color:#2e7d32' }, 'green'), ' right, ', el('b', { style: 'color:#b26a00' }, 'yellow'), ' checked and missed (still trying), ',
+      el('b', { style: 'color:#c0392b' }, 'red'), ' out of tries, ', el('b', { style: 'color:#6b7280' }, 'gray'), ' answered but not checked, white not yet. ', el('b', {}, '⚠'), ' needs help (2+ questions out of tries or 3+ missed), ', el('b', {}, '⏸'), ' no activity in 5+ minutes. Refreshes every 20 seconds.'));
+  app.append(head, body);
+  let rows = [], now = Date.now();
+  const roster = (DASH.data && DASH.data.roster) || [];
+  const draw = () => {
+    const pers = [...new Set([...rows.map((r) => r.period), ...roster.map((r) => r.period)])].filter(Boolean).sort((a, b) => perOrder(a) - perOrder(b));
+    if (!LIVE.period || !pers.includes(LIVE.period)) LIVE.period = pers.includes(livePeriodNow()) ? livePeriodNow() : pers[0] || '';
+    perSel.innerHTML = ''; pers.forEach((p) => perSel.append(el('option', { value: p }, `${p} period`))); perSel.value = LIVE.period;
+    const inPer = rows.filter((r) => r.period === LIVE.period);
+    const recent = {}; inPer.forEach((r) => { recent[r.title] = Math.max(recent[r.title] || 0, r.t); });
+    const titles = Object.keys(recent).sort((a, b) => recent[b] - recent[a]);
+    if (!titles.includes(LIVE.title)) LIVE.title = titles[0] || '';
+    asgSel.innerHTML = ''; titles.forEach((t) => asgSel.append(el('option', { value: t }, t))); asgSel.value = LIVE.title;
+    asgSel.style.display = titles.length ? '' : 'none';
+    body.innerHTML = '';
+    if (!titles.length) { body.append(el('div', { class: 'card' }, el('p', {}, `Nobody in ${LIVE.period || 'this'} period has worked on an assignment in the last 3 hours.`))); return; }
+    const mine = inPer.filter((r) => r.title === LIVE.title), byName = {};
+    mine.forEach((r) => { const k = norm(r.name); if (!byName[k] || byName[k].t < r.t) byName[k] = r; }); // a retake: the latest attempt
+    const people = roster.filter((r) => r.period === LIVE.period).map((r) => ({ name: r.full, r: byName[norm(r.full)] }));
+    Object.values(byName).forEach((r) => { if (!people.some((p) => p.r === r)) people.push({ name: r.name, r }); });
+    const nq = Math.max(1, ...mine.map((r) => r.q.length)), isM = mine.some((r) => r.ms);
+    const info = (r) => {
+      if (r.ms) { const L = r.ms.log || [], last = L.slice(-5), miss = last.filter((v) => v[0] === '✗').length, idle = (now - r.t) / 60000; // mastery: 3 of the last 5 missed
+        return { help: !r.submitted && miss >= 3, idle: !r.submitted && idle >= 5, mins: idle, done: r.ms.n }; }
+      const x = r.q.filter((c) => c === 'x').length, t = r.q.filter((c) => c === 't').length, idle = (now - r.t) / 60000;
+      return { help: !r.submitted && (x >= 2 || x + t >= 3), idle: !r.submitted && idle >= 5, x, t, mins: idle, done: r.q.filter((c) => c).length };
+    };
+    const order = (p) => (!p.r ? 3 : p.r.submitted ? 2 : info(p.r).help ? 0 : 1);
+    people.sort((a, b) => order(a) - order(b) || lastFirst(a.name).localeCompare(lastFirst(b.name)));
+    const col = { c: '#2e7d32', t: '#e0a800', x: '#c0392b', a: '#9ca3af', '': '#fff' };
+    const sq = (c, i) => el('span', { title: `Question ${i + 1}`, style: `display:inline-block;width:16px;height:16px;margin:1px;border-radius:3px;border:1px solid ${c ? col[c] : '#cfcfcf'};background:${col[c]}` });
+    const n = { help: 0, working: 0, idle: 0, done: 0, none: 0 };
+    const tb = el('table', { style: 'width:100%;border-collapse:collapse;font-size:14px' },
+      el('tr', {}, ...['Student', isM ? '🎯 SmartScore · last 12 answers' : `Questions (${nq})`, 'Answered', 'Right so far', 'Last activity', ''].map((h) => el('th', { style: 'text-align:left;padding:4px 6px;border-bottom:1px solid #ddd' }, h))));
+    people.forEach(({ name, r }) => {
+      const cell = (x, st = '') => el('td', { style: 'padding:4px 6px;border-bottom:1px solid #eee;' + st }, x);
+      if (!r) { n.none++; tb.append(el('tr', {}, cell(name, 'opacity:.6'), cell(el('span', { class: 'small' }, 'hasn’t opened it')), cell(''), cell(''), cell(''), cell(''))); return; }
+      const I = info(r), mins = Math.round(I.mins);
+      if (r.submitted) n.done++; else if (I.help) n.help++; else if (I.idle) n.idle++; else n.working++;
+      const flag = r.submitted ? el('span', { style: 'color:#2e7d32;font-weight:700' }, `✓ Turned in${r.subPct != null ? ' ' + Math.round(100 * r.subPct) + '%' : ''}`)
+        : I.help ? el('span', { style: 'color:#c0392b;font-weight:700' }, '⚠ Needs help') : I.idle ? el('span', { style: 'color:#6b7280;font-weight:700' }, '⏸ Idle') : r.frozen ? el('span', { style: 'color:#c0392b' }, '🔒 Locked out') : '';
+      tb.append(el('tr', { style: I.help ? 'background:#fdecea' : '' }, cell(name, 'font-weight:600'), cell(r.ms ? el('span', { style: 'white-space:nowrap' }, el('b', { style: `display:inline-block;min-width:64px;color:${r.ms.score >= r.ms.goal ? '#2e7d32' : 'inherit'}` }, `${r.ms.score} / ${r.ms.goal}`), ...(r.ms.log || []).map((v) => sq(v[0] === '✓' ? 'c' : 'x', 0))) : el('span', { style: 'white-space:nowrap' }, ...r.q.map(sq))),
+        cell(r.ms ? String(r.ms.n) : `${I.done} of ${r.q.length}`), cell(r.ms ? String(r.ms.right) : r.correct != null ? String(r.correct) : ''), cell(mins < 1 ? 'just now' : mins < 60 ? `${mins} min ago` : new Date(r.t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })), cell(flag)));
+    });
+    body.append(el('div', { class: 'card' },
+      el('div', { style: 'display:flex;gap:16px;flex-wrap:wrap;margin-bottom:8px;font-weight:600' },
+        el('span', { style: 'color:#c0392b' }, `⚠ ${n.help} need help`), el('span', {}, `✎ ${n.working} working`), el('span', { style: 'color:#6b7280' }, `⏸ ${n.idle} idle`), el('span', { style: 'color:#2e7d32' }, `✓ ${n.done} turned in`), el('span', { style: 'opacity:.6' }, `${n.none} not started`)),
+      el('div', { style: 'overflow-x:auto' }, tb)));
+  };
+  perSel.onchange = () => { LIVE.period = perSel.value; LIVE.title = ''; draw(); };
+  asgSel.onchange = () => { LIVE.title = asgSel.value; draw(); };
+  const load = async () => {
+    if (document.hidden) return;
+    try {
+      const res = await fetch(CONFIG.SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'live', password: dashPw.get(), hours: 3 }) });
+      const g = await res.json();
+      if (g && g.ok) { rows = g.rows || []; now = g.now || Date.now(); stamp.textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); draw(); }
+      else if (g && /unknown action/i.test(g.error || '')) { stamp.textContent = ''; body.innerHTML = ''; body.append(el('div', { class: 'card' }, 'Your Sheet’s script is still updating to add this (it updates itself within about 10 minutes). Try again shortly.')); }
+      else stamp.textContent = 'Couldn’t refresh (will try again)';
+    } catch { stamp.textContent = 'Couldn’t refresh (will try again)'; }
+  };
+  body.append(el('div', { class: 'card' }, 'Loading…'));
+  await load();
+  LIVE.timer = setInterval(() => { if (document.getElementById('title').textContent !== 'Live class') { clearInterval(LIVE.timer); return; } load(); }, 20000);
+}
+
 function dashRender() {
   const D = DASH.data; app.innerHTML = '';
+  app.append(el('div', { class: 'card', style: 'display:flex;gap:12px;align-items:center;flex-wrap:wrap' }, el('button', { class: 'btn', type: 'button', style: 'margin-top:0', onclick: liveScreen }, '🟢 Live class'),
+    el('span', { class: 'small' }, 'See who’s working right now, question by question, and who needs help.')));
   const all = D.results;
   const tabs = [...new Set(all.map((r) => r.tab))].filter((t) => t !== 'ACT Practice').sort();
   const periods = [...new Set([...all.map((r) => r.period), ...D.progress.map((p) => p.period), ...D.roster.map((r) => r.period)])].filter(Boolean).sort((a, b) => perOrder(a) - perOrder(b));
@@ -43425,6 +43633,8 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-07', text: 'Build an assignment: a new 🎯 Mastery mode (like IXL’s SmartScore). Pick a goal of 80, 90 or 100 and students practice one question at a time, made fresh from your question types, until they reach it. Right answers raise the score (more slowly past 70 and 90), misses lower it and show the worked solution. Reaching the goal = 100%. The Live class view shows each student’s SmartScore as they work.' },
+  { date: '2026-12-07', text: 'Results dashboard: a new 🟢 Live class button shows the period you’re teaching right now, live: every student, a colored box for each question (green right, yellow missed and still trying, red out of tries), how many they’ve answered, and when they last did anything. Students who need help (2+ questions out of tries or 3+ missed) go to the top in red, and anyone idle 5+ minutes is marked ⏸. It refreshes every 20 seconds.' },
   { date: '2026-12-07', text: 'New 📈 MAP scores (Math) box on Classes & roster: type each student’s RIT and percentile for fall, winter, and spring (or paste them from the NWEA report), and it shows each student’s growth. Scores save to a “MAP Math” tab in your Sheet; ⬇ Download CSV gives the whole list. Your Sheet’s script updates itself to save them within about 10 minutes.' },
   { date: '2026-12-04', text: 'Results dashboard: a new ⚑ Look column marks a score of 90% or more that came much faster than the class usually takes, or that was turned in during class after being opened somewhere else first (like at home the night before). It isn’t proof and never changes a grade; it’s a reason to take a closer look.' },
   { date: '2026-12-03', text: 'Graphing questions (where students place the points, like Algebra I 3.8 “Graph and find the range”) can now be moved and zoomed: tap to place a point as before, drag the empty grid to slide it, pinch on the trackpad or touchscreen to zoom, or use ＋, −, and ⟲ Reset. Points still snap to the grid and are checked the same way.' },
@@ -43563,6 +43773,7 @@ function helpScreen(open) {
         [B('✏️ Write a question'), ' (above the list): your own question, as multiple choice, a typed number, a typed expression (any equal form counts), or typed words, with an optional picture and solution. For new numbers for each student, give letters a range (a from 6 to 12) and write {a} in the question; {= a*b} or {= sqrt(a^2+b^2)} puts in a worked-out value. Preview it, Save it, and it shows in the section you picked (or under ✏️ My questions) with a ✏️ Edit button. Add it to assignments like any other question.'],
         [B('Find a topic: '), 'type it in the search box above the list of question types (for example, “vertical and horizontal lines” or “9.4”). Only the matching question types show; clear the box to see everything again.'],
         ['Choose the settings above the list: tries per question, attempts, ', B('Lockdown mode'), ' (for tests), ', B('Homework help'), ' (hints, worked examples, videos, TI-Nspire steps, AI mistake help, and notes — pick any of them, and leave it off for tests), and the Desmos calculator.'],
+        [B('🎯 Mastery mode'), ' (like IXL’s SmartScore): pick a goal of 80, 90 or 100. Students get one question at a time, made fresh from the question types you chose, and a SmartScore that rises with right answers (more slowly past 70 and 90) and drops with misses. After a miss they see the worked solution. Reaching the goal is 100%; turning it in short of it is the SmartScore ÷ the goal.'],
         ['Click ', B('Try it as a student'), ' to see exactly what students will get. Nothing you do there is graded.'],
         ['Click ', B('Copy link'), ' or ', B('📤 Assign in Google Classroom'), ' (next step).']),
       P('To change one later: ', B('Edit an assignment you already made'), ' at the top of the same tab.'),
@@ -43573,6 +43784,7 @@ function helpScreen(open) {
       P('Or click ', B('Copy link'), ' and paste it into a Classroom assignment yourself. Either way, scores come back to your gradebook and the best attempt is posted to Classroom.')]],
     ['results', '5. See results', [
       OL(['Open the ', B('Results dashboard'), ' tab. Search by assignment or student (for example ', el('i', {}, '7.3'), ' or ', el('i', {}, 'Smith'), ').'],
+        [B('🟢 Live class'), ' (top of the Results dashboard): during class, see every student in the period you’re teaching, a colored box for each question (green right, yellow missed and still trying, red out of tries), and who needs help (red, at the top) or has gone idle (⏸). For a mastery assignment it shows each student’s SmartScore and their last answers. It refreshes every 20 seconds.'],
         ['Click an assignment to see each student’s score and which questions the class missed. ', B('Red bars are the ones to reteach.')],
         ['Click a student for their history and a printable progress report. Pick a period to print reports for the whole class.'],
         [B('⚑ Look'), ' (on an assignment’s student list): marks a score of 90% or more that came much faster than the class usually takes, or that was turned in during class after being opened somewhere else first. The box under the list says why. It isn’t proof and never changes a grade.'],
@@ -44452,6 +44664,8 @@ function builder() {
   const bonusLab = el('label', {}, 'Percent added for each bonus question'), bonusBox = el('div', { style: 'display:flex;gap:10px;align-items:center' }, bonusPctIn, el('span', {}, '%'),
     el('span', { class: 'small' }, 'Each bonus question answered right adds this much to the student’s percent correct (75% + 5% = 80%); nothing is taken off when it’s wrong. Scores can go over 100%. Pick bonus questions with the ★ Bonus button on any question type below.'));
   const bonusGray = () => { const off = !Object.values(bonusCounts).some((n) => n > 0); bonusPctIn.disabled = off; [bonusLab, bonusBox].forEach((e) => { e.style.opacity = off ? '0.45' : ''; }); };
+  const masterySel = el('select', { style: 'width:auto' }, el('option', { value: '0' }, 'Off — a regular assignment'), ...[80, 90, 100].map((g) => el('option', { value: String(g) }, `Practice until a SmartScore of ${g}`)));
+  masterySel.value = String(saved.mastery || 0);
   const lockIn = el('input', { type: 'checkbox', style: 'width:20px;height:20px' });
   lockIn.checked = saved.lockdown !== false;
   const sameIn = el('input', { type: 'checkbox', style: 'width:20px;height:20px' });
@@ -44503,7 +44717,7 @@ function builder() {
     const q = u.searchParams, mix = q.get('mix');
     if (!mix) { editMsg.textContent = 'That link isn’t a built assignment (it has no question list). Pick a menu assignment from the list instead.'; return; }
     store.set(TK('builder:last'), { ...loadItems(mix.split('_').map((x) => x.split('.'))), title: q.get('title') || '', subject: q.get('subject') || Object.keys(SUBJECTS)[0], order: q.get('order') === 'mixed' ? 'mixed' : 'grouped',
-      retries: +q.get('retries') || 0, checks: +q.get('checks') || 1, bonusPct: bonusPctOf(q) || 5, attempts: +q.get('attempts') || 1, lockdown: q.get('lock') !== '0', same: q.get('same') === '1', hints: helpOf(q.get('hints') || ''), more: q.get('more') === '1', desmos: q.get('desmos') === '1', shareWork: q.get('sw') === '1', redo: q.get('redo') === 'missed' ? 'missed' : 'all',
+      retries: +q.get('retries') || 0, checks: +q.get('checks') || 1, bonusPct: bonusPctOf(q) || 5, attempts: +q.get('attempts') || 1, lockdown: q.get('lock') !== '0', mastery: +q.get('mastery') || 0, same: q.get('same') === '1', hints: helpOf(q.get('hints') || ''), more: q.get('more') === '1', desmos: q.get('desmos') === '1', shareWork: q.get('sw') === '1', redo: q.get('redo') === 'missed' ? 'missed' : 'all',
       leaveLimit: q.has('leave') ? +q.get('leave') || 0 : CONFIG.LEAVE_LIMIT || 0, editId: customKeyFor(q), gen: q.get('g') === '2' ? 2 : 1, note, t: Date.now() });
     if (q.get('same') === '1' && (q.get('pv') || !note)) store.set(TK('builder:picks'), { sig: pickSig(q), pv: q.get('pv') || '', t: Date.now() }); // the questions picked for that link (none: its original questions), never ones left over from earlier
     builder(); window.scrollTo(0, 0);
@@ -44613,6 +44827,8 @@ function builder() {
     el('label', {}, 'Assignment title'), titleIn,
     el('label', {}, 'Subject (which gradebook tab scores go to)'), subjSel,
     el('label', {}, 'Question order'), orderSel, seqBox,
+    el('label', {}, '🎯 Mastery mode (like IXL’s SmartScore)'), masterySel,
+    el('p', { class: 'small', style: 'margin:4px 0 0' }, 'Students get one question at a time, made fresh from the question types below, until they reach the goal. Right answers raise the SmartScore (by less as it climbs past 70 and 90); misses lower it, and they see the worked solution. Reaching the goal = 100%; turning it in short of the goal = SmartScore ÷ goal. Pick more of a type to have it come up more often. Tries, attempts and bonus settings are not used.'),
     el('label', {}, 'Tries on a question'), el('div', { style: 'display:flex;gap:10px;align-items:center' }, retriesIn,
       el('span', { class: 'small' }, 'How many times a student can Check a question. 1 = no Check button; it’s graded only at Submit. 2 or more adds a Check button.')),
     checksLab, checksBox,
@@ -44809,7 +45025,7 @@ function builder() {
       el('p', { class: 'small' }, 'Paste this line inside SETS near the top of practice.html to add it to the assignment menu:'), codeOut), shareBox);
   app.append(out);
   [titleIn, subjSel, orderSel, retriesIn, checksIn, attemptsIn, leaveIn, bonusPctIn].forEach((x) => x.addEventListener('input', update));
-  lockIn.addEventListener('change', update);
+  lockIn.addEventListener('change', update); masterySel.addEventListener('change', update);
   sameIn.addEventListener('change', update);
   hintsIn.addEventListener('change', () => { for (const c of 'henvca') helpIns[c].checked = hintsIn.checked; hintsIn.indeterminate = false; update(); }); // checking Homework help checks all of its parts
   for (const c of 'henvca') helpIns[c].addEventListener('change', () => { syncHelp(); update(); });
@@ -44877,7 +45093,7 @@ function builder() {
     const title = titleIn.value.trim() || 'Custom Practice';
     changedNow = false;
     const prevLast = store.get(TK('builder:last')) || {};
-    const nextLast = { counts, formats, frCounts, bonusCounts, bonusFormats, seq, bonusPct: +bonusPctIn.value || 5, title: titleIn.value, subject: subjSel.value, order: orderSel.value, retries: rtOf(), checks: +checksIn.value || 1, attempts: +attemptsIn.value || 1, leaveLimit: Math.max(0, Math.floor(+leaveIn.value || 0)), lockdown: lockIn.checked, same: sameIn.checked, hints: helpNow(), more: moreIn.checked, desmos: desmosIn.checked, shareWork: shareIn.checked, redo: redoSel.value, gen: editId ? saved.gen || 1 : 2, ...(editId ? { editId } : {}) };
+    const nextLast = { counts, formats, frCounts, bonusCounts, bonusFormats, seq, bonusPct: +bonusPctIn.value || 5, title: titleIn.value, subject: subjSel.value, order: orderSel.value, mastery: +masterySel.value || 0, retries: rtOf(), checks: +checksIn.value || 1, attempts: +attemptsIn.value || 1, leaveLimit: Math.max(0, Math.floor(+leaveIn.value || 0)), lockdown: lockIn.checked, same: sameIn.checked, hints: helpNow(), more: moreIn.checked, desmos: desmosIn.checked, shareWork: shareIn.checked, redo: redoSel.value, gen: editId ? saved.gen || 1 : 2, ...(editId ? { editId } : {}) };
     const sig = draftSig(nextLast);
     if (sig === store.get(TK('builder:sentSig'))) nextLast.t = prevLast.t || 0;
     else if (opening) { // first look at what was already here: copy it only if it came from loading an assignment just now
@@ -44904,6 +45120,7 @@ function builder() {
     if (lv !== (CONFIG.LEAVE_LIMIT || 0)) q.set('leave', String(lv));
     if (at > 1) q.set('attempts', String(at));
     if (at > 1 && redoSel.value === 'missed') q.set('redo', 'missed');
+    if (+masterySel.value) q.set('mastery', masterySel.value);
     if (!lockIn.checked) q.set('lock', '0');
     if (sameIn.checked) q.set('same', '1');
     { const h = helpNow(); if (h) q.set('hints', h === 'henvca' ? '1' : h.includes('e') && !h.includes('v') ? h + '-' : h); }
