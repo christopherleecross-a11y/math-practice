@@ -88,7 +88,7 @@
  * Without the password the script returns nothing, so students can't see anyone's scores. After 10 wrong
  * passwords in 15 minutes it stops answering for 15 minutes. This Sheet still stores everything.
  */
-var SCRIPT_BUILD = '2026-11-30.2'; // which copy this is (Check for updates now shows it)
+var SCRIPT_BUILD = '2026-12-07.1'; // which copy this is (Check for updates now shows it)
 
 
 // Each subject gets its own tab (Geometry, Pre-Calculus, ACT Prep). Created automatically.
@@ -938,6 +938,8 @@ function setupOp_(d) {
   if (op === 'reportDone') return reportDone_(d);
   if (op === 'accList') return { ok: true, acc: accRows_().map(function (r) { return { id: r.id, period: r.period, name: r.name, acc: r.acc }; }) };
   if (op === 'accSave') return accSave_(d);
+  if (op === 'mapList') return { ok: true, rows: mapRows_().map(function (r) { return { id: r.id, period: r.period, name: r.name, v: r.v }; }) };
+  if (op === 'mapSave') return mapSave_(d);
   if (op === 'rosterEdit') {
     const sh = ss.getSheetByName(ROSTER_TAB); if (!sh) return { ok: false, error: 'No roster yet. Refresh the roster from Classroom first.' };
     const r = rosterRows_().filter(function (x) { return x.id === String(d.id) && x.period === String(d.period); })[0];
@@ -1983,6 +1985,53 @@ function accSave_(d) {
   } finally { lock.releaseLock(); }
   return { ok: true, acc: empty ? {} : acc };
 }
+/* ---------- MAP Growth (Math) scores: RIT and percentile for fall, winter, and spring ----------
+   Kept on a "MAP Math" tab you can open in the Sheet: Roster user ID | Period | Student | Fall RIT | Fall %ile | Winter RIT |
+   Winter %ile | Spring RIT | Spring %ile | Updated. The teacher enters them on the Classes & roster page. */
+const MAP_TAB = 'MAP Math', MAP_KEYS = ['fall', 'fallP', 'win', 'winP', 'spr', 'sprP'];
+function mapSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(MAP_TAB);
+  if (!sh) { sh = ss.insertSheet(MAP_TAB); sh.appendRow(['Roster user ID', 'Period', 'Student', 'Fall RIT', 'Fall %ile', 'Winter RIT', 'Winter %ile', 'Spring RIT', 'Spring %ile', 'Updated']); sh.getRange(1, 1, 1, 10).setFontWeight('bold'); sh.setFrozenRows(1); }
+  return sh;
+}
+function mapRows_() {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(MAP_TAB);
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 10).getValues().map(function (r, i) {
+    const v = {}; MAP_KEYS.forEach(function (k, j) { if (r[3 + j] !== '' && r[3 + j] != null) v[k] = Number(r[3 + j]); });
+    return { row: i + 2, id: String(r[0] || ''), period: String(r[1] || ''), name: String(r[2] || ''), v: v };
+  }).filter(function (r) { return r.id || r.name; });
+}
+function mapClean_(v) {
+  v = v && typeof v === 'object' ? v : {}; const out = {};
+  MAP_KEYS.forEach(function (k) {
+    if (v[k] === '' || v[k] == null) return; const x = Math.round(Number(v[k]));
+    if (!isFinite(x)) return;
+    if (/P$/.test(k) ? (x >= 1 && x <= 99) : (x >= 100 && x <= 350)) out[k] = x;
+  });
+  return out;
+}
+// d.rows: [{ id, period, name, v }] (one student, or many from a pasted list). Each v replaces that student's scores.
+function mapSave_(d) {
+  const list = (d.rows || []).slice(0, 400); if (!list.length) return { ok: false, error: 'No scores.' };
+  const sh = mapSheet_(), lock = LockService.getScriptLock(); lock.waitLock(20000);
+  const saved = [];
+  try {
+    const rows = mapRows_();
+    list.forEach(function (x) {
+      const id = String(x.id || ''), period = String(x.period || '').slice(0, 20), name = String(x.name || '').slice(0, 120), v = mapClean_(x.v);
+      if (!id && !name) return;
+      const hit = rows.filter(function (r) { return (id && r.id === id) || (!id && r.period === period && normName_(r.name) === normName_(name)); })[0];
+      const vals = [id, period, name].concat(MAP_KEYS.map(function (k) { return k in v ? v[k] : ''; }), [new Date()]);
+      if (hit) sh.getRange(hit.row, 1, 1, 10).setValues([vals]);
+      else { sh.appendRow(vals); rows.push({ row: sh.getLastRow(), id: id, period: period, name: name, v: v }); }
+      saved.push({ id: id, period: period, name: name, v: v });
+    });
+  } finally { lock.releaseLock(); }
+  return { ok: true, rows: saved };
+}
+
 function myAcc_(d) {
   const token = d.token; signinCheck_(d);
   if (token && !d.rid) return { ok: true, acc: {}, ai: aiHelpReady_() }; // a pass that didn't check out

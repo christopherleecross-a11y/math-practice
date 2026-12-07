@@ -36820,6 +36820,100 @@ function readAloudBtn(q) {
   return b;
 }
 // teacher: the Accommodations card on Classes & roster
+// 📈 MAP Growth (Math) scores: RIT and percentile for fall, winter, and spring, per student, saved to the teacher's Sheet ("MAP Math" tab)
+const MAP_COLS = [['fall', 'Fall RIT'], ['fallP', 'Fall %ile'], ['win', 'Winter RIT'], ['winP', 'Winter %ile'], ['spr', 'Spring RIT'], ['sprP', 'Spring %ile']];
+function mapCard(roster, card, th, td) {
+  const list = el('div', {}), perSel = el('select', { style: 'width:auto' }), msg = el('div', { class: 'small', style: 'margin:6px 0' });
+  let MAP = [];
+  const find = (r) => MAP.find((a) => (a.id && a.id === r.id) || (!a.id && a.period === r.period && norm(a.name) === norm(r.full)));
+  const valsOf = (r) => ({ ...((find(r) || {}).v || {}) });
+  const keep = (r, v) => { MAP = MAP.filter((x) => x !== find(r)); MAP.push({ id: r.id, period: r.period, name: r.full, v }); };
+  const growth = (v) => { const last = v.spr ?? v.win; return v.fall != null && last != null ? last - v.fall : null; };
+  const ok = (k, x) => (/P$/.test(k) ? x >= 1 && x <= 99 : x >= 100 && x <= 350);
+  const draw = () => {
+    const pers = [...new Set(roster.map((r) => r.period))].sort((a, b) => perOrder(a) - perOrder(b)), was = perSel.value; perSel.innerHTML = '';
+    pers.forEach((p) => perSel.append(el('option', { value: p }, `${p} period`))); if (pers.includes(was)) perSel.value = was;
+    list.innerHTML = '';
+    if (!roster.length) { list.append(el('p', { class: 'small' }, 'No roster yet. Refresh the roster from Classroom above first.')); return; }
+    const rows = roster.filter((r) => r.period === perSel.value).sort((a, b) => lastFirst(a.full).localeCompare(lastFirst(b.full)));
+    const tb = el('table', { style: 'width:100%;border-collapse:collapse;margin-top:8px;font-size:14px' }, th('Student', ...MAP_COLS.map(([, t]) => t), 'Growth', ''));
+    rows.forEach((r) => {
+      const v = valsOf(r), mark = el('span', { class: 'small', style: 'min-width:1.2em;display:inline-block' }), gr = el('span', { style: 'font-weight:700' });
+      const showG = () => { const g = growth(v); gr.textContent = g == null ? '' : (g > 0 ? '+' : '') + g; gr.style.color = g == null ? '' : g > 0 ? '#2e7d32' : g < 0 ? '#c0392b' : ''; };
+      let t = null;
+      const send = async () => {
+        mark.textContent = '…'; mark.style.color = '';
+        let g; try { g = await setupPost('mapSave', { rows: [{ id: r.id, period: r.period, name: r.full, v }] }); } catch { g = { ok: false }; }
+        if (g && g.ok) { keep(r, v); mark.textContent = '✓'; mark.style.color = '#2e7d32'; }
+        else { mark.textContent = '✗'; mark.style.color = '#c0392b'; mark.title = (g && g.error) || 'Not saved. Your Sheet’s script may still be updating (give it about 10 minutes), then try again.'; }
+      };
+      const cells = MAP_COLS.map(([k]) => {
+        const inp = el('input', { type: 'number', inputmode: 'numeric', style: 'width:4.6em', min: /P$/.test(k) ? '1' : '100', max: /P$/.test(k) ? '99' : '350', value: v[k] ?? '' });
+        inp.oninput = () => {
+          const x = inp.value === '' ? null : Math.round(+inp.value);
+          inp.style.outline = x != null && !ok(k, x) ? '2px solid #c0392b' : '';
+          if (x != null && !ok(k, x)) return;
+          if (x == null) delete v[k]; else v[k] = x;
+          showG(); clearTimeout(t); mark.textContent = ''; t = setTimeout(send, 700);
+        };
+        return td(inp);
+      });
+      showG();
+      tb.append(el('tr', {}, td(r.full), ...cells, td(gr), td(mark)));
+    });
+    list.append(tb);
+  };
+  perSel.onchange = draw;
+  // paste from the NWEA report: one student per line, name then RIT then percentile (tabs or commas between)
+  const win = el('select', { style: 'width:auto' }, el('option', { value: 'fall' }, 'Fall'), el('option', { value: 'win' }, 'Winter'), el('option', { value: 'spr' }, 'Spring'));
+  const mo = new Date().getMonth(); win.value = mo >= 7 && mo <= 10 ? 'fall' : mo === 11 || mo <= 2 ? 'win' : 'spr';
+  const ta = el('textarea', { rows: '7', style: 'width:100%;font-family:inherit', placeholder: 'Barton, Sarah\t231\t64\nJustin Cassidy, 224, 51\n…' });
+  const pv = el('div', { class: 'small', style: 'margin-top:6px' }), go = el('button', { class: 'btn', type: 'button', disabled: '', style: 'margin-top:8px' }, 'Save');
+  let plan = [];
+  const parse = () => {
+    plan = []; pv.innerHTML = '';
+    const tb = el('table', { style: 'border-collapse:collapse;font-size:13px' }, th('Line', 'Student found', 'RIT', '%ile'));
+    ta.value.split(/\n/).filter((x) => x.trim()).forEach((line) => {
+      const nums = [...line.matchAll(/\b\d{1,3}\b/g)].map((m) => +m[0]);
+      const rit = nums.find((x) => x >= 100 && x <= 350), pct = nums.filter((x) => x !== rit).find((x) => x >= 1 && x <= 99);
+      let name = line.replace(/\b\d{1,3}\b/g, ' ').replace(/[\t|;]+/g, ' ').replace(/\s*,\s*$/, '').replace(/,\s*(,\s*)+/g, ', ').trim().replace(/,$/, '');
+      if (/^([^,]+),\s*([^,]+)$/.test(name)) name = name.replace(/^([^,]+),\s*([^,]+)$/, '$2 $1'); // "Last, First" → "First Last"
+      const hit = accMatch(name, roster);
+      if (hit.length === 1 && rit) plan.push({ r: hit[0], rit, pct });
+      tb.append(el('tr', {}, td(name), td(hit.length === 1 ? `${hit[0].full} (${hit[0].period})` : el('span', { style: 'color:#c0392b' }, hit.length ? 'More than one match: type the full name' : 'Not on your roster')), td(rit ?? el('span', { style: 'color:#c0392b' }, 'no RIT')), td(pct ?? '')));
+    });
+    pv.append(tb); go.textContent = `Save ${plan.length} ${win.options[win.selectedIndex].text.toLowerCase()} score${plan.length === 1 ? '' : 's'}`;
+    if (plan.length) go.removeAttribute('disabled'); else go.setAttribute('disabled', '');
+  };
+  ta.addEventListener('input', () => { clearTimeout(ta._t); ta._t = setTimeout(parse, 300); }); win.onchange = parse;
+  go.onclick = async () => {
+    go.setAttribute('disabled', ''); go.textContent = 'Saving…';
+    const w = win.value, rows = plan.map(({ r, rit, pct }) => { const v = valsOf(r); v[w] = rit; if (pct) v[w + 'P'] = pct; else delete v[w + 'P']; return { r, v }; });
+    let g; try { g = await setupPost('mapSave', { rows: rows.map(({ r, v }) => ({ id: r.id, period: r.period, name: r.full, v })) }); } catch { g = { ok: false }; }
+    if (g && g.ok) { rows.forEach(({ r, v }) => keep(r, v)); go.textContent = `✓ Saved ${rows.length}`; draw(); }
+    else { go.textContent = 'Didn’t save. Try again'; go.removeAttribute('disabled'); msg.textContent = (g && g.error) || 'Your Sheet’s script may still be updating (give it about 10 minutes).'; }
+  };
+  const imp = el('details', { style: 'margin:8px 0' }, el('summary', { style: 'cursor:pointer;font-weight:600' }, '📥 Paste scores from the NWEA report'),
+    el('p', { class: 'small' }, 'Copy the rows from your MAP class report (name, RIT, percentile) and paste them here, one student per line. Pick which test window they’re for. It finds each student on your roster (“Last, First” works), shows what it found, and saves when you click Save.'),
+    el('div', { style: 'margin-bottom:6px' }, 'Scores are for: ', win), ta, pv, go);
+  const csv = el('button', { class: 'btn secondary', type: 'button', style: 'margin-top:0' }, '⬇ Download CSV');
+  csv.onclick = () => {
+    const q = (x) => `"${String(x ?? '').replace(/"/g, '""')}"`;
+    const lines = [['Period', 'Student', ...MAP_COLS.map(([, t]) => t), 'Growth'].map(q).join(',')];
+    [...roster].sort((a, b) => perOrder(a.period) - perOrder(b.period) || lastFirst(a.full).localeCompare(lastFirst(b.full))).forEach((r) => { const v = valsOf(r); lines.push([r.period, r.full, ...MAP_COLS.map(([k]) => v[k] ?? ''), growth(v) ?? ''].map(q).join(',')); });
+    const a = el('a', { href: URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' })), download: 'MAP math scores.csv' }); document.body.append(a); a.click(); a.remove();
+  };
+  const box = card('📈 MAP scores (Math)', el('p', { class: 'small' }, 'Type each student’s RIT score and percentile for each test window, or paste them from the NWEA report. They save as you type, to a “MAP Math” tab in your Sheet. Growth is the latest RIT minus fall.'),
+    el('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, perSel, csv), imp, msg, list);
+  (async () => {
+    list.append(el('p', { class: 'small' }, 'Loading…'));
+    let g; try { g = await setupPost('mapList', {}); } catch { g = null; }
+    if (g && g.ok) MAP = g.rows || []; else msg.textContent = 'Couldn’t load saved scores yet (your Sheet’s script may still be updating; give it about 10 minutes and reload). You can still type; saving will work once it updates.';
+    draw();
+  })();
+  return box;
+}
+
 // ---- paste a list of accommodations (one student per line: "Name: Desmos, Help, Shorter 3/4, Extra time x1.5, Late +2") ----
 const ACC_WORDS = [
   [/(\d)\s*(?:extra\s*)?tries|tries?\s*\+?\s*(\d)/, (m) => ['retries', Math.min(3, +(m[1] || m[2]))]],
@@ -39507,6 +39601,7 @@ async function classesScreen() {
 
   // accommodations (IEP / 504) for each student
   app.append(accCard(roster, card, th, td, note));
+  app.append(mapCard(roster, card, th, td));
 
   // 4. names that didn't match a student (from before Google sign-in, or a typed name)
   { const box = card('❓ Names to match');
@@ -43330,6 +43425,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-07', text: 'New 📈 MAP scores (Math) box on Classes & roster: type each student’s RIT and percentile for fall, winter, and spring (or paste them from the NWEA report), and it shows each student’s growth. Scores save to a “MAP Math” tab in your Sheet; ⬇ Download CSV gives the whole list. Your Sheet’s script updates itself to save them within about 10 minutes.' },
   { date: '2026-12-04', text: 'Results dashboard: a new ⚑ Look column marks a score of 90% or more that came much faster than the class usually takes, or that was turned in during class after being opened somewhere else first (like at home the night before). It isn’t proof and never changes a grade; it’s a reason to take a closer look.' },
   { date: '2026-12-03', text: 'Graphing questions (where students place the points, like Algebra I 3.8 “Graph and find the range”) can now be moved and zoomed: tap to place a point as before, drag the empty grid to slide it, pinch on the trackpad or touchscreen to zoom, or use ＋, −, and ⟲ Reset. Points still snap to the grid and are checked the same way.' },
   { date: '2026-12-03', text: 'Graphs on assignment questions can now be moved and zoomed: students drag the graph to slide it around, pinch on the trackpad (or touchscreen) to zoom, or use the ＋, −, and ⟲ Reset buttons under it. The grid numbers adjust as they zoom. Their own ✎ Draw marks go with the starting view, so turning on Draw puts the graph back first.' },
@@ -43508,6 +43604,7 @@ function helpScreen(open) {
         [B('Change your dashboard password'), ' in ', B('🔑 Settings'), ' at the bottom of this tab. Other computers will ask for the new one.'],
         [B('🤖 AI mistake help'), ': in ', B('🔑 Settings'), ' at the bottom, paste your Anthropic API key (from platform.claude.com, Get API key) under AI key, then check ', B('Turn on mistake help'), ', pick the helps per student per day, and set the monthly budget. It shows what’s been spent this month; when the budget is used up, the button stops until next month. Turn it on or off for each assignment with the AI mistake help box under Homework help.'],
         [B('Accommodations (IEP / 504)'), ': in the 🧩 Accommodations box, pick the period and check what each student gets: extra tries on each question, extra attempts, 3 answer choices instead of 4, a 🔊 Read aloud button, larger text, an easy-read font, more space between lines, dark mode, Homework help always on, the Desmos calculator always on, breaks (leaving full screen never locks the assignment), extra time on timed assignments (×1.5 or ×2), shorter assignments (¾, ⅔, or ½ of the regular questions, graded out of the ones they get), or extra days before it counts late. It saves as you click and applies to every assignment that student opens, on any Chromebook. To set many students at once, click 📥 Paste a list and paste one student per line, like “Justin Cassidy II: Desmos, Help, Shorter 3/4, Extra time x1.5, Late +2”; it finds each student on your roster (a middle name or “II” is fine), shows what it will set, and adds it when you click Save. The note and the late days are only for you: extra late days just keep that student’s rows from turning red on your results dashboard until that many days after the due date; the student never sees them.'])]],
+        [B('📈 MAP scores (Math)'), ': on Classes & roster, pick a period and type each student’s RIT and percentile for fall, winter, or spring; they save as you type, to a “MAP Math” tab in your Sheet. To enter a whole class at once, open 📥 Paste scores from the NWEA report, pick the test window, and paste rows of name, RIT, and percentile (“Last, First” is fine). Growth is the latest RIT minus fall. ⬇ Download CSV gives every period.'],
     ['crossword', `${hasLessons ? 11 : 10}. Vocabulary crossword`, [
       P('Open it with the ', B('Crossword'), ' tab. Its own tabs:'),
       OL([B('Make a puzzle'), ': pick a word list and difficulty, then ', B('Build puzzle'), '. Under More options you can give everyone a word bank or set a time limit.'],
