@@ -36089,12 +36089,12 @@ function loadCustom() {
   const retries = Math.max(0, Math.min(5, Math.floor(+q.get('retries') || 0)));
   const attempts = Math.max(1, Math.min(10, Math.floor(+q.get('attempts') || 1)));
   const checks = Math.max(1, Math.min(5, Math.floor(+q.get('checks') || 1)));
-  const same = q.get('same') === '1', hints = helpOf(q.get('hints') || ''), more = q.get('more') === '1', desmos = q.get('desmos') === '1', shareWork = q.get('sw') === '1', redo = q.get('redo') === 'missed' ? 'missed' : 'all';
+  const same = q.get('same') === '1', sameShort = same && q.get('sshort') === '1', hints = helpOf(q.get('hints') || ''), more = q.get('more') === '1', desmos = q.get('desmos') === '1', shareWork = q.get('sw') === '1', redo = q.get('redo') === 'missed' ? 'missed' : 'all';
   const actKind = ['topic', 'quiz', 'test'].includes(q.get('act')) && SUBJECTS.act ? q.get('act') : null, timeLimit = Math.max(0, Math.min(180, Math.floor(+q.get('time') || 0))) || undefined;
   const leaveLimit = q.has('leave') ? Math.max(0, Math.min(20, Math.floor(+q.get('leave') || 0))) : undefined;
   CUSTOM_KEY = customKeyFor(q);
   const lockdown = q.get('lock') !== '0', mastery = [80, 90, 100].includes(+q.get('mastery')) ? +q.get('mastery') : 0;
-  SETS[CUSTOM_KEY] = { ...(actKind ? { act: actKind } : {}), ...(timeLimit ? { time: timeLimit } : {}), subject, title, items, shuffle: shuffleQs, mix, custom: true, mastery, retries, checks, bonusPct: bonusPctOf(q), attempts, lockdown, same, hints, more, desmos, shareWork, leaveLimit, redo, gen: q.get('g') === '2' ? 2 : undefined, picks: same ? picksOf(q) : undefined };
+  SETS[CUSTOM_KEY] = { ...(actKind ? { act: actKind } : {}), ...(timeLimit ? { time: timeLimit } : {}), subject, title, items, shuffle: shuffleQs, mix, custom: true, mastery, retries, checks, bonusPct: bonusPctOf(q), attempts, lockdown, same, sameShort, hints, more, desmos, shareWork, leaveLimit, redo, gen: q.get('g') === '2' ? 2 : undefined, picks: same ? picksOf(q) : undefined };
 }
 loadCustom();
 // a link with your own questions (cq…): get them from your Sheet first, then make the assignment and open the page
@@ -36678,7 +36678,7 @@ function generate(setKey, period, sid, attempt = 1) {
   const picks = attempt === 1 && setting(setKey, 'same') && SETS[setKey].picks; // the versions the teacher picked
   if (picks) Object.entries(picks).forEach(([i, k]) => { if (qs[i]) try { qs[i] = regenQuestion(seedStr, qs[i], +i, 'p' + k); } catch {} });
   const sh = +((ACC_ME || {}).short) || 0; // shorter assignments (an accommodation): keep this percent of the regular questions, picked the same way every time
-  if (sh > 0 && sh < 100 && !setting(setKey, 'same')) { const reg = qs.map((q, i) => i).filter((i) => !qs[i].bonus), keep = new Set(shuffle(mulberry32(cyrb53(seedStr + '|short')), reg).slice(0, Math.max(1, Math.round(reg.length * (sh === 67 ? 2 / 3 : sh / 100))))); qs = qs.filter((q, i) => q.bonus || keep.has(i)); }
+  if (sh > 0 && sh < 100 && (!setting(setKey, 'same') || setting(setKey, 'sameShort'))) { const reg = qs.map((q, i) => i).filter((i) => !qs[i].bonus), keep = new Set(shuffle(mulberry32(cyrb53(seedStr + '|short')), reg).slice(0, Math.max(1, Math.round(reg.length * (sh === 67 ? 2 / 3 : sh / 100))))); qs = qs.filter((q, i) => q.bonus || keep.has(i)); }
   return { qs, seedStr, version: versionOf(seedStr, picks) };
 }
 // a fresh version of question i for retry number t (same type and format, new numbers)
@@ -36772,7 +36772,8 @@ const settingBase = (setKey, name) => {
   if (name === 'leaveLimit') return CONFIG.LEAVE_LIMIT || 0;
   if (name === 'redo') return CONFIG.REDO === 'missed' ? 'missed' : 'all';
   if (name === 'bonusPct') return CONFIG.BONUS_PERCENT || 5; // percent added for each bonus question answered right
-  if (name === 'mastery') return 0; // practice until a SmartScore goal (built assignments only)
+  if (name === 'mastery') return 0;
+  if (name === 'sameShort') return false; // Same questions for everyone + still shorten for the Shorter assignments accommodation // practice until a SmartScore goal (built assignments only)
   if (name === 'checks') return CONFIG.CHECKS || 1; // typed-answer questions: Checks allowed on one version before new numbers
   return CONFIG.RETRIES || 0;
 };
@@ -43633,7 +43634,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
-  { date: '2026-12-08', text: 'Same questions for everyone now means every question for everyone: students with the Shorter assignments accommodation get the whole assignment when that box is checked. Their other accommodations (3 answer choices, extra time, read aloud, and so on) still apply.' },
+  { date: '2026-12-08', text: 'Same questions for everyone: students with the Shorter assignments accommodation now get every question, unless you check the new box under it to give them fewer of the same questions. Their other accommodations (3 answer choices, extra time, read aloud, and so on) still apply either way.' },
   { date: '2026-12-07', text: 'Build an assignment: a new 🎯 Mastery mode (like IXL’s SmartScore). Pick a goal of 80, 90 or 100 and students practice one question at a time, made fresh from your question types, until they reach it. Right answers raise the score (more slowly past 70 and 90), misses lower it and show the worked solution. Reaching the goal = 100%. The Live class view shows each student’s SmartScore as they work.' },
   { date: '2026-12-07', text: 'Results dashboard: a new 🟢 Live class button shows the period you’re teaching right now, live: every student, a colored box for each question (green right, yellow missed and still trying, red out of tries), how many they’ve answered, and when they last did anything. Students who need help (2+ questions out of tries or 3+ missed) go to the top in red, and anyone idle 5+ minutes is marked ⏸. It refreshes every 20 seconds.' },
   { date: '2026-12-07', text: 'New 📈 MAP scores (Math) box on Classes & roster: type each student’s RIT and percentile for fall, winter, and spring (or paste them from the NWEA report), and it shows each student’s growth. Scores save to a “MAP Math” tab in your Sheet; ⬇ Download CSV gives the whole list. Your Sheet’s script updates itself to save them within about 10 minutes.' },
@@ -43816,7 +43817,7 @@ function helpScreen(open) {
         ['Nicknames: if a student types a different name than Classroom has (Mike for Michael), add it so their scores still match.'],
         [B('Change your dashboard password'), ' in ', B('🔑 Settings'), ' at the bottom of this tab. Other computers will ask for the new one.'],
         [B('🤖 AI mistake help'), ': in ', B('🔑 Settings'), ' at the bottom, paste your Anthropic API key (from platform.claude.com, Get API key) under AI key, then check ', B('Turn on mistake help'), ', pick the helps per student per day, and set the monthly budget. It shows what’s been spent this month; when the budget is used up, the button stops until next month. Turn it on or off for each assignment with the AI mistake help box under Homework help.'],
-        [B('Accommodations (IEP / 504)'), ': in the 🧩 Accommodations box, pick the period and check what each student gets: extra tries on each question, extra attempts, 3 answer choices instead of 4, a 🔊 Read aloud button, larger text, an easy-read font, more space between lines, dark mode, Homework help always on, the Desmos calculator always on, breaks (leaving full screen never locks the assignment), extra time on timed assignments (×1.5 or ×2), shorter assignments (¾, ⅔, or ½ of the regular questions, graded out of the ones they get; not on assignments with Same questions for everyone, where everyone gets every question), or extra days before it counts late. It saves as you click and applies to every assignment that student opens, on any Chromebook. To set many students at once, click 📥 Paste a list and paste one student per line, like “Justin Cassidy II: Desmos, Help, Shorter 3/4, Extra time x1.5, Late +2”; it finds each student on your roster (a middle name or “II” is fine), shows what it will set, and adds it when you click Save. The note and the late days are only for you: extra late days just keep that student’s rows from turning red on your results dashboard until that many days after the due date; the student never sees them.'])]],
+        [B('Accommodations (IEP / 504)'), ': in the 🧩 Accommodations box, pick the period and check what each student gets: extra tries on each question, extra attempts, 3 answer choices instead of 4, a 🔊 Read aloud button, larger text, an easy-read font, more space between lines, dark mode, Homework help always on, the Desmos calculator always on, breaks (leaving full screen never locks the assignment), extra time on timed assignments (×1.5 or ×2), shorter assignments (¾, ⅔, or ½ of the regular questions, graded out of the ones they get; on a Same questions for everyone assignment, only if you check the box under it), or extra days before it counts late. It saves as you click and applies to every assignment that student opens, on any Chromebook. To set many students at once, click 📥 Paste a list and paste one student per line, like “Justin Cassidy II: Desmos, Help, Shorter 3/4, Extra time x1.5, Late +2”; it finds each student on your roster (a middle name or “II” is fine), shows what it will set, and adds it when you click Save. The note and the late days are only for you: extra late days just keep that student’s rows from turning red on your results dashboard until that many days after the due date; the student never sees them.'])]],
         [B('📈 MAP scores (Math)'), ': on Classes & roster, pick a period and type each student’s RIT and percentile for fall, winter, or spring; they save as you type, to a “MAP Math” tab in your Sheet. To enter a whole class at once, open 📥 Paste scores from the NWEA report, pick the test window, and paste rows of name, RIT, and percentile (“Last, First” is fine). Growth is the latest RIT minus fall. ⬇ Download CSV gives every period.'],
     ['crossword', `${hasLessons ? 11 : 10}. Vocabulary crossword`, [
       P('Open it with the ', B('Crossword'), ' tab. Its own tabs:'),
@@ -44671,6 +44672,12 @@ function builder() {
   lockIn.checked = saved.lockdown !== false;
   const sameIn = el('input', { type: 'checkbox', style: 'width:20px;height:20px' });
   sameIn.checked = !!saved.same;
+  const sameShortIn = el('input', { type: 'checkbox', style: 'width:20px;height:20px' });
+  sameShortIn.checked = !!saved.sameShort;
+  const sameShortRow = el('label', { style: 'display:flex;gap:10px;align-items:center;font-weight:400;margin:6px 0 0 30px' }, sameShortIn,
+    el('span', { class: 'small' }, 'Students with the Shorter assignments accommodation get fewer of these same questions (¾, ⅔ or ½ of them). Unchecked = everyone gets every question.'));
+  const sameShortShow = () => { sameShortRow.style.display = sameIn.checked ? 'flex' : 'none'; };
+  sameShortShow();
   const hintsIn = el('input', { type: 'checkbox', style: 'width:20px;height:20px' });
   const desmosIn = el('input', { type: 'checkbox', style: 'width:20px;height:20px' });
   const moreIn = el('input', { type: 'checkbox', style: 'width:20px;height:20px' });
@@ -44718,7 +44725,7 @@ function builder() {
     const q = u.searchParams, mix = q.get('mix');
     if (!mix) { editMsg.textContent = 'That link isn’t a built assignment (it has no question list). Pick a menu assignment from the list instead.'; return; }
     store.set(TK('builder:last'), { ...loadItems(mix.split('_').map((x) => x.split('.'))), title: q.get('title') || '', subject: q.get('subject') || Object.keys(SUBJECTS)[0], order: q.get('order') === 'mixed' ? 'mixed' : 'grouped',
-      retries: +q.get('retries') || 0, checks: +q.get('checks') || 1, bonusPct: bonusPctOf(q) || 5, attempts: +q.get('attempts') || 1, lockdown: q.get('lock') !== '0', mastery: +q.get('mastery') || 0, same: q.get('same') === '1', hints: helpOf(q.get('hints') || ''), more: q.get('more') === '1', desmos: q.get('desmos') === '1', shareWork: q.get('sw') === '1', redo: q.get('redo') === 'missed' ? 'missed' : 'all',
+      retries: +q.get('retries') || 0, checks: +q.get('checks') || 1, bonusPct: bonusPctOf(q) || 5, attempts: +q.get('attempts') || 1, lockdown: q.get('lock') !== '0', mastery: +q.get('mastery') || 0, same: q.get('same') === '1', sameShort: q.get('sshort') === '1', hints: helpOf(q.get('hints') || ''), more: q.get('more') === '1', desmos: q.get('desmos') === '1', shareWork: q.get('sw') === '1', redo: q.get('redo') === 'missed' ? 'missed' : 'all',
       leaveLimit: q.has('leave') ? +q.get('leave') || 0 : CONFIG.LEAVE_LIMIT || 0, editId: customKeyFor(q), gen: q.get('g') === '2' ? 2 : 1, note, t: Date.now() });
     if (q.get('same') === '1' && (q.get('pv') || !note)) store.set(TK('builder:picks'), { sig: pickSig(q), pv: q.get('pv') || '', t: Date.now() }); // the questions picked for that link (none: its original questions), never ones left over from earlier
     builder(); window.scrollTo(0, 0);
@@ -44841,7 +44848,7 @@ function builder() {
     leaveLab, leaveBox,
     bonusLab, bonusBox,
     el('label', {}, 'Same questions for everyone'), el('label', { style: 'display:flex;gap:10px;align-items:center;font-weight:400;margin:0' }, sameIn,
-      el('span', { class: 'small' }, 'Every student gets the identical questions, numbers, and answer choices (handy for going over it together), all of them, even students with Shorter assignments. Then use Try it as a student to swap any question for a new version until it’s exactly what you want. Unchecked = a different version for each student.')),
+      el('span', { class: 'small' }, 'Every student gets the identical questions, numbers, and answer choices (handy for going over it together). Everyone gets every question unless you check the box below it. Then use Try it as a student to swap any question for a new version until it’s exactly what you want. Unchecked = a different version for each student.')), sameShortRow,
     el('label', {}, 'Homework help'), el('label', { style: 'display:flex;gap:10px;align-items:center;font-weight:400;margin:0' }, hintsIn,
       el('span', { class: 'small' }, 'Adds homework help to every question: a Hint (the first step, with the answer hidden), a Worked example (a twin problem with different numbers, solved one step at a time), a Video (a narrated walkthrough of a problem like theirs), TI-Nspire steps (the keystrokes for the calculator part, when there is one), AI mistake help (after a miss, AI points to the step that went wrong; set it up under Settings on Classes & roster), and Notes (the section’s lesson notes, class examples, and interactives, when there is a lesson plan). Help never changes the score; the gradebook marks each question where a hint, worked example, or video was used. Leave it off for quizzes and tests.')),
     el('span'), el('div', { style: 'display:flex;gap:18px;flex-wrap:wrap;margin:-4px 0 4px 30px' }, ...[['h', 'Hint'], ['e', 'Worked example'], ['v', 'Video'], ['n', 'Notes'], ['c', 'TI-Nspire steps'], ['a', 'AI mistake help']].map(([c, t]) => el('label', { style: 'display:flex;gap:6px;align-items:center;font-weight:400;font-size:15px;margin:0' }, helpIns[c], t))),
@@ -45027,7 +45034,7 @@ function builder() {
   app.append(out);
   [titleIn, subjSel, orderSel, retriesIn, checksIn, attemptsIn, leaveIn, bonusPctIn].forEach((x) => x.addEventListener('input', update));
   lockIn.addEventListener('change', update); masterySel.addEventListener('change', update);
-  sameIn.addEventListener('change', update);
+  sameIn.addEventListener('change', () => { sameShortShow(); update(); }); sameShortIn.addEventListener('change', update);
   hintsIn.addEventListener('change', () => { for (const c of 'henvca') helpIns[c].checked = hintsIn.checked; hintsIn.indeterminate = false; update(); }); // checking Homework help checks all of its parts
   for (const c of 'henvca') helpIns[c].addEventListener('change', () => { syncHelp(); update(); });
   desmosIn.addEventListener('change', update);
@@ -45094,7 +45101,7 @@ function builder() {
     const title = titleIn.value.trim() || 'Custom Practice';
     changedNow = false;
     const prevLast = store.get(TK('builder:last')) || {};
-    const nextLast = { counts, formats, frCounts, bonusCounts, bonusFormats, seq, bonusPct: +bonusPctIn.value || 5, title: titleIn.value, subject: subjSel.value, order: orderSel.value, mastery: +masterySel.value || 0, retries: rtOf(), checks: +checksIn.value || 1, attempts: +attemptsIn.value || 1, leaveLimit: Math.max(0, Math.floor(+leaveIn.value || 0)), lockdown: lockIn.checked, same: sameIn.checked, hints: helpNow(), more: moreIn.checked, desmos: desmosIn.checked, shareWork: shareIn.checked, redo: redoSel.value, gen: editId ? saved.gen || 1 : 2, ...(editId ? { editId } : {}) };
+    const nextLast = { counts, formats, frCounts, bonusCounts, bonusFormats, seq, bonusPct: +bonusPctIn.value || 5, title: titleIn.value, subject: subjSel.value, order: orderSel.value, mastery: +masterySel.value || 0, retries: rtOf(), checks: +checksIn.value || 1, attempts: +attemptsIn.value || 1, leaveLimit: Math.max(0, Math.floor(+leaveIn.value || 0)), lockdown: lockIn.checked, same: sameIn.checked, sameShort: sameIn.checked && sameShortIn.checked, hints: helpNow(), more: moreIn.checked, desmos: desmosIn.checked, shareWork: shareIn.checked, redo: redoSel.value, gen: editId ? saved.gen || 1 : 2, ...(editId ? { editId } : {}) };
     const sig = draftSig(nextLast);
     if (sig === store.get(TK('builder:sentSig'))) nextLast.t = prevLast.t || 0;
     else if (opening) { // first look at what was already here: copy it only if it came from loading an assignment just now
@@ -45124,6 +45131,7 @@ function builder() {
     if (+masterySel.value) q.set('mastery', masterySel.value);
     if (!lockIn.checked) q.set('lock', '0');
     if (sameIn.checked) q.set('same', '1');
+    if (sameIn.checked && sameShortIn.checked) q.set('sshort', '1');
     { const h = helpNow(); if (h) q.set('hints', h === 'henvca' ? '1' : h.includes('e') && !h.includes('v') ? h + '-' : h); }
     if (desmosIn.checked) q.set('desmos', '1');
     if (moreIn.checked) q.set('more', '1');
