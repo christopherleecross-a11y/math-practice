@@ -39302,7 +39302,7 @@ window.addEventListener('resize', () => {
 /* ==== RESULTS DASHBOARD BEGIN ==== */
 /* ---------- teacher results dashboard: reads your Sheet through the script (password in Script properties) ---------- */
 const DASH = { data: null, subject: '', period: '', title: '', student: null, sort: 'name', dir: 1, days: 200, q: '' };
-const dashPw = { get() { try { return localStorage.getItem(TK('dash:pw')) || sessionStorage.getItem(TK('pin')) || ''; } catch { return ''; } }, set(v) { try { v ? localStorage.setItem(TK('dash:pw'), v) : localStorage.removeItem(TK('dash:pw')); } catch {} } };
+const dashPw = { get() { try { return localStorage.getItem(TK('dash:pw')) || sessionStorage.getItem(TK('pin')) || ''; } catch { return ''; } }, set(v) { try { if (v) localStorage.setItem(TK('dash:pw'), v); else { localStorage.removeItem(TK('dash:pw')); localStorage.removeItem(TK('dash:cache')); /* locking also forgets the saved results */ } } catch {} } };
 const perOrder = (p) => { const n = parseInt(p, 10); return isNaN(n) ? 99 : n; };
 // sort students by class period, then last name, then first name ("Smith, Ava" works too; Jr./III are skipped)
 function lastFirst(name) {
@@ -39413,13 +39413,17 @@ async function dashboard() {
   app.innerHTML = '';
   if (!CONFIG.SCRIPT_URL) { app.append(el('div', { class: 'card' }, 'CONFIG.SCRIPT_URL is empty, so there are no results to show.')); return; }
   if (!dashPw.get()) return dashLogin('');
-  app.append(el('div', { class: 'card' }, 'Loading results…'));
+  // show the last results this computer loaded right away, then swap in the fresh ones when the Sheet answers
+  const cached = dashCache.get(), onDash = () => document.getElementById('title').textContent === 'Results dashboard';
+  const note = el('div', { class: 'small', style: 'position:sticky;top:0;z-index:5;background:#fff8e1;border:1px solid #e6c65c;border-radius:8px;padding:6px 10px;margin-bottom:8px' });
+  if (cached) { DASH.data = cached.g; dashRender(); note.textContent = `⏳ Showing results as of ${new Date(cached.at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })} while the newest load…`; app.prepend(note); }
+  else app.append(el('div', { class: 'card' }, 'Loading results…'));
   let g;
   try {
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 30000);
     const res = await fetch(CONFIG.SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'dashboard', password: dashPw.get(), days: DASH.days }), signal: ctl.signal });
     clearTimeout(timer); g = await res.json();
-  } catch (e) { app.innerHTML = ''; app.append(el('div', { class: 'card' }, el('p', {}, 'Couldn’t reach your script. If you just pasted the new PracticeResults.gs, make sure you deployed a New version (Deploy > Manage deployments > Edit > Version: New version > Deploy).'), el('button', { class: 'btn', onclick: dashboard }, 'Try again'))); return; }
+  } catch (e) { if (cached) { if (onDash()) { note.textContent = 'Couldn’t reach your Sheet just now, so these are the results from ' + new Date(cached.at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + '. Click Results dashboard to try again.'; if (!note.isConnected) app.prepend(note); } return; } app.innerHTML = ''; app.append(el('div', { class: 'card' }, el('p', {}, 'Couldn’t reach your script. If you just pasted the new PracticeResults.gs, make sure you deployed a New version (Deploy > Manage deployments > Edit > Version: New version > Deploy).'), el('button', { class: 'btn', onclick: dashboard }, 'Try again'))); return; }
   if (!g.ok) {
     if (g.wrong) { dashPw.set(''); return dashLogin('That password didn’t match DASHBOARD_PASSWORD in Script properties.'); }
     if (g.locked) { dashPw.set(''); return dashLogin('Too many wrong passwords. Wait 15 minutes and try again.'); }
@@ -39429,7 +39433,9 @@ async function dashboard() {
       el('button', { class: 'btn', onclick: dashboard }, 'Try again')));
     return;
   }
-  DASH.data = g; dashRender();
+  dashCache.set(g);
+  if (cached && !onDash()) { DASH.data = g; return; } // moved on to another page while it loaded
+  { const y = scrollY; DASH.data = g; dashRender(); if (cached) scrollTo(0, y); }
   if (g.v >= 5 && !(g.v >= 8)) app.prepend(el('div', { class: 'card', style: 'border-left:4px solid #c9a227' }, el('strong', {}, 'Late work isn’t marked yet'),
     el('p', { class: 'small', style: 'margin:4px 0 0' }, 'To show late work in red, paste the new PracticeResults.gs (version 13) into your Apps Script, then Deploy > Manage deployments > Edit > Version: New version > Deploy.')));
   if (!(g.v >= 5)) app.prepend(el('div', { class: 'card', style: 'border-left:4px solid #c0392b' }, el('strong', {}, 'Your Apps Script needs updating'),
@@ -39437,16 +39443,32 @@ async function dashboard() {
   dashWatch();
 }
 // while the dashboard is open, check every 30 seconds for students who just got locked out
+const dashCache = { // the last dashboard load, on this computer only (the dashboard password is saved here too)
+  get() { try { const c = JSON.parse(localStorage.getItem(TK('dash:cache')) || 'null'); return c && c.days === DASH.days && c.g && c.g.ok ? c : null; } catch { return null; } },
+  set(g) { try { localStorage.setItem(TK('dash:cache'), JSON.stringify({ at: Date.now(), days: DASH.days, g })); } catch { try { localStorage.removeItem(TK('dash:cache')); } catch {} } },
+  clear() { try { localStorage.removeItem(TK('dash:cache')); } catch {} },
+};
 let dashTimer = null;
 function dashWatch() {
   clearInterval(dashTimer);
+  // every 30 seconds, a quick check (just who is locked out right now); the full results reload only when that changes
+  let lastFrozen = null;
+  const full = async () => {
+    const res = await fetch(CONFIG.SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'dashboard', password: dashPw.get(), days: DASH.days }) });
+    const g = await res.json(); if (!g || !g.ok || !DASH.data) return;
+    dashCache.set(g);
+    if (document.getElementById('title').textContent !== 'Results dashboard') { DASH.data = g; return; }
+    const y = scrollY; DASH.data = g; dashRender(); scrollTo(0, y);
+  };
   dashTimer = setInterval(async () => {
     if (document.getElementById('title').textContent !== 'Results dashboard' || !dashPw.get() || document.hidden) return;
     try {
-      const res = await fetch(CONFIG.SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'dashboard', password: dashPw.get(), days: DASH.days }) });
-      const g = await res.json(); if (!g || !g.ok || !DASH.data) return;
-      const keys = (D) => D.progress.filter((p) => p.frozen).map((p) => p.key).sort().join('|');
-      if (keys(g) !== keys(DASH.data)) { const y = scrollY; DASH.data = g; dashRender(); scrollTo(0, y); }
+      const res = await fetch(CONFIG.SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'live', password: dashPw.get(), hours: 12 }) });
+      const g = await res.json();
+      if (!g || !g.ok) return; // (a Sheet script from before Live class: it updates itself within about 10 minutes)
+      const now = (g.rows || []).filter((r) => r.frozen).map((r) => r.key).sort().join('|');
+      if (lastFrozen !== null && now !== lastFrozen) await full();
+      lastFrozen = now;
     } catch {}
   }, 30000);
 }
@@ -43634,6 +43656,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-09', text: 'The Results dashboard opens faster: it shows the results it loaded last time right away (with a yellow “Showing results as of…” note) and swaps in the newest a few seconds later. Your Sheet also keeps a short summary of each student’s saved work, so it no longer unpacks everyone’s whole work (drawings included) on every load. Lock forgets the saved copy on that computer.' },
   { date: '2026-12-08', text: 'Same questions for everyone: students with the Shorter assignments accommodation now get every question, unless you check the new box under it to give them fewer of the same questions. Their other accommodations (3 answer choices, extra time, read aloud, and so on) still apply either way.' },
   { date: '2026-12-07', text: 'Build an assignment: a new 🎯 Mastery mode (like IXL’s SmartScore). Pick a goal of 80, 90 or 100 and students practice one question at a time, made fresh from your question types, until they reach it. Right answers raise the score (more slowly past 70 and 90), misses lower it and show the worked solution. Reaching the goal = 100%. The Live class view shows each student’s SmartScore as they work.' },
   { date: '2026-12-07', text: 'Results dashboard: a new 🟢 Live class button shows the period you’re teaching right now, live: every student, a colored box for each question (green right, yellow missed and still trying, red out of tries), how many they’ve answered, and when they last did anything. Students who need help (2+ questions out of tries or 3+ missed) go to the top in red, and anyone idle 5+ minutes is marked ⏸. It refreshes every 20 seconds.' },

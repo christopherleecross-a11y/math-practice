@@ -88,7 +88,7 @@
  * Without the password the script returns nothing, so students can't see anyone's scores. After 10 wrong
  * passwords in 15 minutes it stops answering for 15 minutes. This Sheet still stores everything.
  */
-var SCRIPT_BUILD = '2026-12-07.2'; // which copy this is (Check for updates now shows it)
+var SCRIPT_BUILD = '2026-12-09.1'; // which copy this is (Check for updates now shows it)
 
 
 // Each subject gets its own tab (Geometry, Pre-Calculus, ACT Prep). Created automatically.
@@ -1257,7 +1257,50 @@ function ensureEditTrigger_() {
    The practice page sends each student's in-progress work here a few seconds after every change, one row per
    student per assignment, on a hidden tab named "Progress". Opening the same assignment on another device with the
    same name and period loads it back. You never need to edit this tab; deleting a row just clears that saved work. */
-const PROGRESS_HEADERS = ['Key', 'Updated', 'Period', 'Name', 'Assignment', 'Data', 'Data 2', 'Data 3', 'Data 4', 'Backup'];
+const PROGRESS_HEADERS = ['Key', 'Updated', 'Period', 'Name', 'Assignment', 'Data', 'Data 2', 'Data 3', 'Data 4', 'Backup', 'Summary'];
+// Summary: a short digest of the saved work (how many answered, right, locked out…), so the Results dashboard and
+// Live class don't have to read and unpack every student's whole saved work (drawings included) on each load.
+// "u" is the Updated value it was made from; a summary that doesn't match its row's Updated is made again.
+function pSum_(data, updated) {
+  let x = null; try { x = typeof data === 'string' ? JSON.parse(data) : data; } catch (e) {}
+  if (!x) return JSON.stringify({ u: Number(updated) || 0, bad: 1 });
+  if (x.reset) return JSON.stringify({ u: Number(updated) || 0, reset: 1 });
+  const sv = x.saved || {}, ans = sv.answers || [], st = sv.status || {}, tries = sv.tries || {};
+  const q = ans.map(function (a, i) {
+    if (st[i] === 'correct') return 'c'; if (st[i] === 'locked') return 'x'; if (tries[i] > 0) return 't';
+    return pBlank_(a) ? '-' : 'a';
+  }).join('');
+  const o = { u: Number(updated) || 0, q: q, n: ans.length, a: ans.filter(function (a) { return !pBlank_(a); }).length, c: typeof x.correct === 'number' ? x.correct : null,
+    w: Number(sv.tabAways) || 0, f: sv.frozen && !sv.submitted ? 1 : 0, at: (x.meta && x.meta.attempt) || 1, st: Number(sv.started) || 0 };
+  if (sv.submitted) { o.s = 1; o.ss = Number(sv.submitted.score); o.sn = Number(sv.submitted.total); o.sa = Number(sv.submitted.at) || 0; }
+  if (sv.mastery) o.ms = { score: Number(sv.mastery.score) || 0, goal: Number(sv.mastery.goal) || 0, n: Number(sv.mastery.n) || 0, right: Number(sv.mastery.right) || 0, log: (sv.mastery.log || []).slice(-12) };
+  return JSON.stringify(o);
+}
+function pSumWrite_(sh, row, data, updated) { try { sh.getRange(row, 11).setNumberFormat('@').setValue(pSum_(data, updated)); } catch (e) {} }
+// every recent row's summary ({ row, r: [key, updated, period, name, title], m: summary }), remaking any that are missing or out of date
+function progressSummaries_(psh, since) {
+  const out = []; if (!psh || psh.getLastRow() < 2) return out;
+  const n = psh.getLastRow() - 1, head = psh.getRange(2, 1, n, 5).getValues(), sums = psh.getLastColumn() >= 11 ? psh.getRange(2, 11, n, 1).getValues() : head.map(function () { return ['']; });
+  const stale = [];
+  head.forEach(function (r, i) {
+    const t = Number(r[1]) || 0; if (t < since) return;
+    let m = null; try { m = JSON.parse(String(sums[i][0] || '')); } catch (e) {}
+    if (!m || Number(m.u) !== t) stale.push(i);
+    out.push({ i: i, r: r, m: m });
+  });
+  if (stale.length) { // first load after this update (or rows saved by an older script): make their summaries now, once
+    const fix = {};
+    if (stale.length > 40) { const data = psh.getRange(2, 1, n, 9).getValues(); stale.forEach(function (i) { fix[i] = pSum_(joinData_(data[i]), head[i][1]); }); }
+    else stale.forEach(function (i) { const v = psh.getRange(i + 2, 1, 1, 9).getValues()[0]; fix[i] = pSum_(joinData_(v), head[i][1]); });
+    out.forEach(function (o) { if (fix[o.i]) o.m = JSON.parse(fix[o.i]); });
+    try {
+      if (psh.getRange(1, 11).getValue() !== 'Summary') psh.getRange(1, 11).setValue('Summary').setFontWeight('bold');
+      const col = sums.map(function (x, i) { return [fix[i] || String(x[0] || '')]; });
+      psh.getRange(2, 11, n, 1).setNumberFormat('@').setValues(col);
+    } catch (e) {}
+  }
+  return out;
+}
 const CELL_MAX = 49000; // a Sheet cell holds 50,000 characters, so long saved work spans up to 4 cells
 const joinData_ = function (r) { return [r[5], r[6], r[7], r[8]].map(function (x) { return String(x || ''); }).join(''); };
 function progressSheet_() {
@@ -1269,7 +1312,7 @@ function progressSheet_() {
     sh.getRange(1, 1, 1, PROGRESS_HEADERS.length).setFontWeight('bold');
     sh.setFrozenRows(1);
     sh.hideSheet();
-  } else if (sh.getRange(1, 10).getValue() !== 'Backup') sh.getRange(1, 1, 1, PROGRESS_HEADERS.length).setValues([PROGRESS_HEADERS]);
+  } else if (sh.getRange(1, 11).getValue() !== 'Summary') sh.getRange(1, 1, 1, PROGRESS_HEADERS.length).setValues([PROGRESS_HEADERS]);
   return sh;
 }
 function progressRow_(sh, key) {
@@ -1330,7 +1373,7 @@ function saveProgress_(d) {
       let oldObj = null, incObj = null; try { oldObj = JSON.parse(oldData); } catch (e) {} try { incObj = JSON.parse(data); } catch (e) {}
       if (old > updated) { // a newer save from another device: keep it, but add anything only this device has
         const m = pMergeData_(oldObj, incObj);
-        if (m) { const t = JSON.stringify(m); if (t.length <= 4 * CELL_MAX) { sh.getRange(row, 6, 1, 4).setNumberFormat('@').setValues([[t.slice(0, CELL_MAX), t.slice(CELL_MAX, 2 * CELL_MAX), t.slice(2 * CELL_MAX, 3 * CELL_MAX), t.slice(3 * CELL_MAX)]]); return { ok: true, stale: true, merged: t, updated: old }; } }
+        if (m) { const t = JSON.stringify(m); if (t.length <= 4 * CELL_MAX) { sh.getRange(row, 6, 1, 4).setNumberFormat('@').setValues([[t.slice(0, CELL_MAX), t.slice(CELL_MAX, 2 * CELL_MAX), t.slice(2 * CELL_MAX, 3 * CELL_MAX), t.slice(3 * CELL_MAX)]]); pSumWrite_(sh, row, t, old); return { ok: true, stale: true, merged: t, updated: old }; } }
         return { ok: true, stale: true, merged: oldData, updated: old };
       }
       // this device is missing answers saved earlier from another device: keep both
@@ -1346,11 +1389,11 @@ function saveProgress_(d) {
         try { started = (JSON.parse(data).saved || {}).started || 0; } catch (e) {}
         if (started && started < at) return { ok: true, reset: true };
       }
-      sh.getRange(row, 1, 1, 9).setNumberFormat('@').setValues(vals);
+      sh.getRange(row, 1, 1, 9).setNumberFormat('@').setValues(vals); pSumWrite_(sh, row, joinData_(vals[0]), updated);
       if (d.mergedOut) return { ok: true, merged: d.mergedOut, updated: updated };
     } else {
       const r = sh.getLastRow() + 1;
-      sh.getRange(r, 1, 1, 9).setNumberFormat('@').setValues(vals);
+      sh.getRange(r, 1, 1, 9).setNumberFormat('@').setValues(vals); pSumWrite_(sh, r, joinData_(vals[0]), updated);
     }
     return { ok: true };
   } finally { lock.releaseLock(); }
@@ -1522,25 +1565,13 @@ function pace_(d) {
 function live_(d) {
   const bad = teacherAuth_(d); if (bad) return bad;
   const psh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Progress'), since = Date.now() - Math.max(1, Math.min(12, Number(d.hours) || 3)) * 36e5, rows = [];
-  if (psh && psh.getLastRow() > 1) {
-    psh.getRange(2, 1, psh.getLastRow() - 1, 9).getValues().forEach(function (r) {
-      const t = Number(r[1]) || 0; if (t < since) return;
-      let x = null; try { x = JSON.parse(joinData_(r)); } catch (e) { return; }
-      if (!x || x.reset) return;
-      const sv = x.saved || {}, ans = sv.answers || [], st = sv.status || {}, tries = sv.tries || {};
-      const q = ans.map(function (a, i) {
-        if (st[i] === 'correct') return 'c'; if (st[i] === 'locked') return 'x';
-        if (tries[i] > 0) return 't';
-        const blank = a === null || a === '' || a === undefined || (Array.isArray(a) && !a.some(function (v) { return String(v).trim() !== ''; }));
-        return blank ? '' : 'a';
-      });
-      const k = String(r[0]).split(':');
-      rows.push({ key: String(r[0]), set: k[2] || '', period: String(r[2]), name: String(r[3]), title: String(r[4]), t: t, q: q, correct: typeof x.correct === 'number' ? x.correct : null,
-        away: Number(sv.tabAways) || 0, frozen: !!sv.frozen && !sv.submitted, submitted: !!sv.submitted, started: Number(sv.started) || 0,
-        subPct: sv.submitted && Number(sv.submitted.total) ? Number(sv.submitted.score) / Number(sv.submitted.total) : null,
-        ms: sv.mastery ? { score: Number(sv.mastery.score) || 0, goal: Number(sv.mastery.goal) || 0, n: Number(sv.mastery.n) || 0, right: Number(sv.mastery.right) || 0, log: (sv.mastery.log || []).slice(-12) } : null });
-    });
-  }
+  progressSummaries_(psh, since).forEach(function (o) {
+    const m = o.m, r = o.r; if (!m || m.reset || m.bad) return;
+    const k = String(r[0]).split(':');
+    rows.push({ key: String(r[0]), set: k[2] || '', period: String(r[2]), name: String(r[3]), title: String(r[4]), t: Number(r[1]) || 0,
+      q: String(m.q || '').split('').map(function (c) { return c === '-' ? '' : c; }), correct: m.c == null ? null : m.c, away: m.w || 0, frozen: !!m.f, submitted: !!m.s, started: m.st || 0,
+      subPct: m.s && m.sn ? m.ss / m.sn : null, ms: m.ms || null });
+  });
   return { ok: true, rows: rows, now: Date.now() };
 }
 
@@ -1566,19 +1597,12 @@ function dashboard_(d) {
   });
   // started but not turned in (from the Progress tab): how many answered, never the answers themselves
   const progress = [], psh = ss.getSheetByName('Progress');
-  if (psh && psh.getLastRow() > 1) {
-    psh.getRange(2, 1, psh.getLastRow() - 1, 9).getValues().forEach(function (r) {
-      const t = Number(r[1]) || 0; if (t < since) return;
-      let answered = 0, total = 0, submitted = false, attempt = 1, frozen = false, away = 0, correct = null;
-      let isReset = false, subScore = null, subTotal = null, subAt = 0;
-      try { const x = JSON.parse(joinData_(r)); isReset = !!x.reset; if (typeof x.correct === 'number') correct = x.correct; const sv = x.saved || {}; total = (sv.answers || []).length; frozen = !!sv.frozen && !sv.submitted; away = Number(sv.tabAways) || 0;
-        answered = (sv.answers || []).filter(function (a) { return a !== null && a !== '' && !(Array.isArray(a) && !a.some(function (v) { return String(v).trim() !== ''; })); }).length;
-        submitted = !!sv.submitted; attempt = (x.meta && x.meta.attempt) || 1; if (sv.submitted) { subScore = Number(sv.submitted.score); subTotal = Number(sv.submitted.total); subAt = Number(sv.submitted.at) || 0; } } catch (e) {}
-      if (isReset) return; // reset by the teacher and not started again yet
-      const k = String(r[0]).split(':');
-      progress.push({ key: String(r[0]), set: k[2] || '', period: String(r[2]), name: String(r[3]), title: String(r[4]), t: t, answered: answered, total: total, submitted: submitted, attempt: attempt, frozen: frozen, away: away, correct: correct, subScore: subScore, subTotal: subTotal, subAt: subAt });
-    });
-  }
+  progressSummaries_(psh, since).forEach(function (o) {
+    const m = o.m || {}, r = o.r; if (m.reset) return; // reset by the teacher and not started again yet
+    const k = String(r[0]).split(':');
+    progress.push({ key: String(r[0]), set: k[2] || '', period: String(r[2]), name: String(r[3]), title: String(r[4]), t: Number(r[1]) || 0, answered: m.a || 0, total: m.n || 0, submitted: !!m.s, attempt: m.at || 1,
+      frozen: !!m.f, away: m.w || 0, correct: m.c == null ? null : m.c, subScore: m.s ? m.ss : null, subTotal: m.s ? m.sn : null, subAt: m.s ? m.sa || 0 : 0 });
+  });
   const roster = rosterRows_().map(function (r) { return { period: r.period, full: String(r.full), aliases: r.aliases, group: r.group, id: r.id }; });
   let dues = {}; try { dues = postedDues_(); } catch (e) { /* the dashboard works without late marking */ }
   // assignments posted to Classroom from this Sheet, so they show on the dashboard before anyone opens them
@@ -1924,7 +1948,7 @@ function unlockStudent_(d) {
     sv.frozen = false; sv.leaveBase = Number(sv.tabAways) || 0; sv.unlocks = (Number(sv.unlocks) || 0) + 1; x.saved = sv;
     const data = JSON.stringify(x), now = Date.now();
     sh.getRange(row, 2).setNumberFormat('@').setValue(String(now));
-    sh.getRange(row, 6, 1, 4).setNumberFormat('@').setValues([[data.slice(0, CELL_MAX), data.slice(CELL_MAX, 2 * CELL_MAX), data.slice(2 * CELL_MAX, 3 * CELL_MAX), data.slice(3 * CELL_MAX)]]);
+    sh.getRange(row, 6, 1, 4).setNumberFormat('@').setValues([[data.slice(0, CELL_MAX), data.slice(CELL_MAX, 2 * CELL_MAX), data.slice(2 * CELL_MAX, 3 * CELL_MAX), data.slice(3 * CELL_MAX)]]); pSumWrite_(sh, row, data, now);
     return { ok: true };
   } finally { lock.releaseLock(); }
 }
@@ -1949,8 +1973,8 @@ function resetStudent_(d) {
     let n = 0;
     Object.keys(keys).forEach(function (k) {
       const row = progressRow_(sh, k), vals = [[k, String(now), period, String(d.name), title, marker, '', '', '']];
-      if (row) sh.getRange(row, 1, 1, 9).setNumberFormat('@').setValues(vals);
-      else sh.getRange(sh.getLastRow() + 1, 1, 1, 9).setNumberFormat('@').setValues(vals);
+      const at = row || sh.getLastRow() + 1;
+      sh.getRange(at, 1, 1, 9).setNumberFormat('@').setValues(vals); pSumWrite_(sh, at, marker, now);
       n++;
     });
     // earlier turned-in rows: mark them (Version column) so the dashboard ignores them
