@@ -37360,6 +37360,7 @@ function startScreen0(teacher = false) {
     card.append(el('div', { style: 'display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 14px;border-radius:10px;background:var(--accent-soft)' },
       el('div', { style: 'flex:1;min-width:200px' }, el('div', { class: 'small' }, 'Signed in with Google as'), el('strong', {}, pass.n), pass.ps.length === 1 ? el('span', {}, ` · ${pass.ps[0]} period`) : ''),
       el('a', { href: '#', style: 'color:var(--accent);font-weight:600', onclick: (e) => { e.preventDefault(); signOut(); startScreen(false); } }, 'Not you? Sign out')));
+    card.append(el('p', { style: 'margin:8px 0 0' }, el('a', { href: '#', style: 'color:var(--accent);font-weight:600', onclick: (e) => { e.preventDefault(); myGradesScreen(); } }, '📋 See all my assignments and grades')));
     if (pSel) card.append(el('label', { for: 'period' }, 'Class period'), pSel);
     card.append(el('button', { class: 'btn', onclick: () => {
       const sk = pickedSet(setSel, setKey), period = pSel ? pSel.value : pass.ps[0];
@@ -37652,6 +37653,61 @@ function masteryResults() {
     el('div', { style: 'font-weight:600' }, `SmartScore ${state.submitted.smart ?? M.score} · goal ${M.goal}` + ((state.submitted.smart ?? M.score) >= M.goal ? ' · 🎉 goal reached' : '')),
     el('div', { class: 'small' }, `${M.n} questions · ${M.right} right · ${M.wrong} missed · turned in ${new Date(at).toLocaleString()}`),
     el('div', { id: 'saveStatus', class: 'status wait' }, ''), el('div', { id: 'workLink', style: 'margin-top:10px' }));
+}
+
+/* ---------- 📋 My assignments & grades (students) ----------
+   A student signed in with Google sees their own assignments this school year: score (best try), every try, late or missing,
+   started-but-not-turned-in, and posted-but-not-started with a link. Open it from the start screen, the results card,
+   or any page link with ?grades=1 added (a teacher can post one in Classroom). Name-picked students must sign in with Google. */
+async function myGradesScreen() {
+  app.innerHTML = '';
+  document.getElementById('title').textContent = 'My assignments & grades';
+  document.getElementById('subtitle').textContent = CONFIG.TEACHER_NAME ? `${CONFIG.TEACHER_NAME}’s class` : '';
+  const pass = signinPass(), back = el('a', { href: '#', style: 'color:var(--accent);font-weight:600', onclick: (e) => { e.preventDefault(); if (params.has('grades')) location.href = location.pathname; else if (state) render(); else startScreen(false); } }, '← Back');
+  if (!pass) {
+    app.append(el('div', { class: 'card' }, el('p', {}, 'To see your grades, sign in with your school Google account first (so nobody else can see them).'),
+      CONFIG.SIGNIN_URL ? el('button', { class: 'btn', onclick: () => { const u = new URL(location.href); u.searchParams.set('grades', '1'); history.replaceState(null, '', u); signinGo(); } }, 'Sign in with Google') : el('p', { class: 'small' }, 'Google sign-in isn’t set up for this class yet.'),
+      el('p', { style: 'margin:10px 0 0' }, back)));
+    return;
+  }
+  const box = el('div', { class: 'card' }, el('p', {}, 'Loading your assignments…'));
+  app.append(el('p', { style: 'margin:0 4px 10px' }, back), box);
+  let g;
+  try {
+    const res = await fetch(CONFIG.SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'myGrades', token: pass.token }) });
+    g = await res.json();
+  } catch { g = { ok: false, error: 'offline' }; }
+  box.innerHTML = '';
+  if (!g || !g.ok) {
+    if (g && g.signin) { signOut(); return myGradesScreen(); }
+    box.append(el('p', {}, g && /unknown action/i.test(g.error || '') ? 'This is brand new and your teacher’s Sheet is still updating to add it. Try again in a few minutes.' : 'Couldn’t load your grades just now. Check your internet and try again.'),
+      el('button', { class: 'btn', onclick: myGradesScreen }, 'Try again'));
+    return;
+  }
+  const items = g.items || [], when = (t) => (t ? new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' }) : '');
+  const pct = (x) => (x == null ? '' : Math.round(100 * x) + '%');
+  const done = items.filter((x) => x.status === 'done'), avg = done.length ? done.reduce((a, x) => a + (x.best || 0), 0) / done.length : null;
+  const missing = items.filter((x) => x.status !== 'done' && x.late).length, todo = items.filter((x) => x.status !== 'done' && !x.late).length;
+  box.append(el('div', { style: 'display:flex;gap:22px;flex-wrap:wrap;align-items:baseline' },
+    el('div', {}, el('div', { class: 'small' }, g.name), el('div', { style: 'font-size:34px;font-weight:800' }, avg == null ? '—' : pct(avg)), el('div', { class: 'small' }, `average of ${done.length} turned in (best try on each)`)),
+    el('div', { style: 'font-weight:600' }, missing ? el('div', { style: 'color:#c0392b' }, `⚠ ${missing} missing (past due)`) : '', todo ? el('div', {}, `📝 ${todo} still to do`) : '', !missing && !todo ? el('div', { style: 'color:#2e7d32' }, '✓ Nothing missing') : '')),
+    el('p', { class: 'small', style: 'margin:8px 0 0' }, 'These are your scores on this practice site this school year. Your report card grade comes from your teacher’s gradebook, which may count things differently.'));
+  if (!items.length) { box.append(el('p', {}, 'No assignments yet this school year.')); return; }
+  const tb = el('table', { style: 'width:100%;border-collapse:collapse;margin-top:12px;font-size:15px' },
+    el('tr', {}, ...['Assignment', 'Status', 'Score', 'Due', ''].map((h) => el('th', { style: 'text-align:left;padding:6px;border-bottom:2px solid var(--line)' }, h))));
+  const order = (x) => (x.status !== 'done' && x.late ? 0 : x.status === 'started' ? 1 : x.status === 'notStarted' ? 2 : 3);
+  items.slice().sort((a, b) => order(a) - order(b) || (b.when || 0) - (a.when || 0)).forEach((x) => {
+    const c = (v, st = '') => el('td', { style: 'padding:6px;border-bottom:1px solid var(--line);vertical-align:top;' + st }, v);
+    const status = x.status === 'done' ? el('span', { style: 'color:#2e7d32;font-weight:600' }, `✓ Turned in ${when(x.tries[0].t)}${x.late ? ' (late)' : ''}`)
+      : x.status === 'started' ? el('span', { style: `color:${x.late ? '#c0392b' : '#b26a00'};font-weight:600` }, `${x.late ? '⚠ Past due · ' : ''}Started: ${x.started.answered} of ${x.started.total} answered, not turned in`)
+      : el('span', { style: `color:${x.late ? '#c0392b' : 'inherit'};font-weight:600` }, x.late ? '⚠ Missing' : 'Not started');
+    const score = x.status === 'done' ? el('div', {}, el('strong', {}, pct(x.best)), x.tries.length > 1 ? el('div', { class: 'small' }, `${x.tries.length} tries: ${x.tries.map((t) => pct(t.pct)).join(', ')}`) : '') : '';
+    const work = x.tries.filter((t) => t.work).slice(-1)[0];
+    const act = x.link && x.status !== 'done' ? el('a', { href: x.link, style: 'color:var(--accent);font-weight:600' }, x.status === 'started' ? 'Finish it →' : 'Start it →')
+      : work ? el('a', { href: work.work, target: '_blank', rel: 'noopener', style: 'color:var(--accent)' }, 'My work') : '';
+    tb.append(el('tr', { style: x.status !== 'done' && x.late ? 'background:#fdecea' : '' }, c(el('div', {}, el('strong', {}, x.title), x.subject ? el('div', { class: 'small' }, x.subject) : '')), c(status), c(score), c(x.due ? when(x.due) : '', 'white-space:nowrap'), c(act, 'white-space:nowrap')));
+  });
+  box.append(el('div', { style: 'overflow-x:auto' }, tb));
 }
 
 function render() {
@@ -39145,6 +39201,10 @@ function refreshStatus() {
   if (st === 'none' || st === 'preview') s.className = 'status wait';
 }
 function resultsCard() {
+  const card0 = resultsCard0(); if (signinPass() && !PREVIEW) card0.append(el('p', { style: 'margin:12px 0 0' }, el('a', { href: '#', style: 'color:var(--accent);font-weight:600', onclick: (e) => { e.preventDefault(); myGradesScreen(); } }, '📋 See all my assignments and grades')));
+  return card0;
+}
+function resultsCard0() {
   if (state.mastery) return masteryResults();
   const { score, total, at } = state.submitted;
   const multi = state.attempts > 1;
@@ -43656,6 +43716,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-10', text: 'Students can now see all of their assignments and grades: a 📋 See all my assignments and grades link on the start screen and after turning in shows their average, each assignment’s score (best try, plus every try), what’s missing or past due, what they started but didn’t turn in, and links to start what’s left. They must be signed in with Google, so no one can see another student’s grades. You can also post the page itself in Classroom: your practice page address with ?grades=1 on the end.' },
   { date: '2026-12-09', text: 'The Results dashboard opens faster: it shows the results it loaded last time right away (with a yellow “Showing results as of…” note) and swaps in the newest a few seconds later. Your Sheet also keeps a short summary of each student’s saved work, so it no longer unpacks everyone’s whole work (drawings included) on every load. Lock forgets the saved copy on that computer.' },
   { date: '2026-12-08', text: 'Same questions for everyone: students with the Shorter assignments accommodation now get every question, unless you check the new box under it to give them fewer of the same questions. Their other accommodations (3 answer choices, extra time, read aloud, and so on) still apply either way.' },
   { date: '2026-12-07', text: 'Build an assignment: a new 🎯 Mastery mode (like IXL’s SmartScore). Pick a goal of 80, 90 or 100 and students practice one question at a time, made fresh from your question types, until they reach it. Right answers raise the score (more slowly past 70 and 90), misses lower it and show the worked solution. Reaching the goal = 100%. The Live class view shows each student’s SmartScore as they work.' },
@@ -43838,6 +43899,7 @@ function helpScreen(open) {
         [B('Add a new student'), ': type their school email and pick the period. It can add them to the Classroom class too.'],
         [B('Move a student to another period'), ': pick the student and the new period. Their old scores stay with them.'],
         ['Nicknames: if a student types a different name than Classroom has (Mike for Michael), add it so their scores still match.'],
+        [B('📋 Students’ own grades'), ': a student signed in with Google can open “See all my assignments and grades” (on the start screen and after turning in) to see their scores, missing and late work, and what’s left to do. Post the page in Classroom with ?grades=1 at the end of your practice page address. Students who picked their name instead of signing in are asked to sign in first. Late-day accommodations are counted but never shown.'],
         [B('Change your dashboard password'), ' in ', B('🔑 Settings'), ' at the bottom of this tab. Other computers will ask for the new one.'],
         [B('🤖 AI mistake help'), ': in ', B('🔑 Settings'), ' at the bottom, paste your Anthropic API key (from platform.claude.com, Get API key) under AI key, then check ', B('Turn on mistake help'), ', pick the helps per student per day, and set the monthly budget. It shows what’s been spent this month; when the budget is used up, the button stops until next month. Turn it on or off for each assignment with the AI mistake help box under Homework help.'],
         [B('Accommodations (IEP / 504)'), ': in the 🧩 Accommodations box, pick the period and check what each student gets: extra tries on each question, extra attempts, 3 answer choices instead of 4, a 🔊 Read aloud button, larger text, an easy-read font, more space between lines, dark mode, Homework help always on, the Desmos calculator always on, breaks (leaving full screen never locks the assignment), extra time on timed assignments (×1.5 or ×2), shorter assignments (¾, ⅔, or ½ of the regular questions, graded out of the ones they get; on a Same questions for everyone assignment, only if you check the box under it), or extra days before it counts late. It saves as you click and applies to every assignment that student opens, on any Chromebook. To set many students at once, click 📥 Paste a list and paste one student per line, like “Justin Cassidy II: Desmos, Help, Shorter 3/4, Extra time x1.5, Late +2”; it finds each student on your roster (a middle name or “II” is fine), shows what it will set, and adds it when you click Save. The note and the late days are only for you: extra late days just keep that student’s rows from turning red on your results dashboard until that many days after the due date; the student never sees them.'])]],
@@ -45316,6 +45378,7 @@ function init() {
     pin.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
     return;
   }
+  if (params.has('grades')) return myGradesScreen();
   startScreen(false);
 }
 if (MYQ_START) { app.innerHTML = '<div class="card">Loading…</div>'; MYQ_START.finally(() => { app.innerHTML = ''; init(); }); } else init();

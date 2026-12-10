@@ -88,7 +88,7 @@
  * Without the password the script returns nothing, so students can't see anyone's scores. After 10 wrong
  * passwords in 15 minutes it stops answering for 15 minutes. This Sheet still stores everything.
  */
-var SCRIPT_BUILD = '2026-12-09.1'; // which copy this is (Check for updates now shows it)
+var SCRIPT_BUILD = '2026-12-10.1'; // which copy this is (Check for updates now shows it)
 
 
 // Each subject gets its own tab (Geometry, Pre-Calculus, ACT Prep). Created automatically.
@@ -212,6 +212,7 @@ function doPost(e) {
     try { out = logVisit_(d); } catch (err) { out = { ok: false, error: String(err) }; }
     return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
   }
+  if (d.action === 'myGrades') { let out; try { out = myGrades_(d); } catch (err) { out = { ok: false, error: String(err) }; } return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON); }
   if (d.action === 'myWork') { // the results page asks for the link to the work Doc that was just shared with this student
     let url = '';
     try { url = d.rid ? CacheService.getScriptCache().get(workKey_(d)) || '' : ''; } catch (err) {}
@@ -2083,6 +2084,63 @@ function mapSave_(d) {
     });
   } finally { lock.releaseLock(); }
   return { ok: true, rows: saved };
+}
+
+/* ---------- 📋 My assignments & grades: a signed-in student's own list ----------
+   Only for a student signed in with Google (the pass names their Classroom ID); a student who picked their name gets nothing.
+   Returns this school year's assignments for them: turned in (every attempt's score, the work Doc), started, and posted but not started.
+   Never answers, other students, or the teacher's notes; late-day accommodations only change the "late" flag. */
+function myGrades_(d) {
+  signinCheck_(d);
+  if (d.signin !== 'google' || !d.rid) return { ok: false, signin: true };
+  const p = readPass_(d.token) || {}, rid = String(d.rid);
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), now = new Date();
+  const since = new Date(now.getMonth() >= 6 ? now.getFullYear() : now.getFullYear() - 1, 6, 1).getTime(); // since July 1: this school year
+  const me = rosterRows_().filter(function (r) { return String(r.id) === rid; });
+  const periods = {}; me.forEach(function (r) { periods[r.period] = true; }); (p.ps || []).forEach(function (x) { periods[String(x)] = true; });
+  const names = {}; me.forEach(function (r) { names[r.period] = [r.full].concat(String(r.aliases || '').split(',')).map(normName_).filter(String); });
+  const isMe = function (period, name) { const n = normName_(name); return !!periods[period] && (names[period] ? names[period].indexOf(n) >= 0 : n === normName_(p.n || '')); };
+  let dues = {}; try { dues = postedDues_(); } catch (e) {}
+  let late = 0; try { const a = accRows_().filter(function (r) { return r.id && String(r.id) === rid; })[0]; late = a ? Number(accClean_(a.acc).late) || 0 : 0; } catch (e) {}
+  const items = {}, item = function (set, period, title) {
+    const k = set + '\n' + period;
+    if (!items[k]) items[k] = { set: set, period: period, title: title, tab: '', tries: [], due: Number(dues[set + '\n' + period]) || 0, link: '', started: null };
+    if (title) items[k].title = title; return items[k];
+  };
+  ss.getSheets().forEach(function (sh) {
+    if (sh.getLastRow() < 2 || sh.getLastColumn() < 12) return;
+    const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+    if (head[0] !== 'Timestamp' || head[3] !== 'Assignment' || head[11] !== 'Set key') return;
+    const n = sh.getLastRow() - 1, w = Math.min(head.length, HEADERS.length), vals = sh.getRange(2, 1, n, Math.min(w, 12)).getValues();
+    const work = w >= 13 ? sh.getRange(2, 13, n, 1).getFormulas() : [];
+    vals.forEach(function (r, i) {
+      const t = r[0] instanceof Date ? r[0].getTime() : Date.parse(r[0]);
+      if (!(t >= since) || !isMe(String(r[1]), r[2])) return;
+      const it = item(String(r[11] || r[3]), String(r[1]), String(r[3])), m = work[i] && /HYPERLINK\("([^"]+)"/.exec(work[i][0]);
+      it.tab = sh.getName();
+      it.tries.push({ t: t, score: Number(r[4]) || 0, total: Number(r[5]) || 0, pct: Number(r[6]) || 0, work: m ? m[1] : '' });
+    });
+  });
+  progressSummaries_(ss.getSheetByName('Progress'), since).forEach(function (o) {
+    const m = o.m || {}, r = o.r; if (m.reset || m.s || !isMe(String(r[2]), r[3])) return;
+    const it = item(String(r[0]).split(':')[2] || String(r[4]), String(r[2]), String(r[4]));
+    it.started = { t: Number(r[1]) || 0, answered: m.a || 0, total: m.n || 0 };
+  });
+  const ash = ss.getSheetByName(POSTED_TAB);
+  if (ash && ash.getLastRow() > 1) ash.getRange(2, 1, ash.getLastRow() - 1, Math.min(13, ash.getLastColumn())).getValues().forEach(function (r) {
+    const t = r[0] instanceof Date ? r[0].getTime() : Date.parse(r[0]);
+    if (!(t >= since) || !r[1] || !periods[String(r[3])] || !assignedTo_(r, rid)) return;
+    const it = item(String(r[1]), String(r[3]), String(r[2])); it.link = String(r[8] || ''); it.posted = t;
+  });
+  const out = Object.keys(items).map(function (k) {
+    const it = items[k]; it.tries.sort(function (a, b) { return a.t - b.t; });
+    const best = it.tries.reduce(function (b, x) { return !b || x.pct > b.pct ? x : b; }, null), first = it.tries[0];
+    return { title: it.title, period: it.period, subject: it.tab, due: it.due, link: it.link,
+      status: it.tries.length ? 'done' : it.started ? 'started' : 'notStarted', best: best ? best.pct : null, tries: it.tries,
+      late: !!(it.due && (first ? first.t : Date.now()) > it.due + late * 864e5), started: it.started, when: first ? first.t : it.started ? it.started.t : it.posted || 0 };
+  }).filter(function (x) { return x.title; });
+  out.sort(function (a, b) { return (b.when || 0) - (a.when || 0); });
+  return { ok: true, name: me[0] ? me[0].full : p.n || '', items: out };
 }
 
 function myAcc_(d) {
