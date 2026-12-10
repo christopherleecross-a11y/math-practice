@@ -327,7 +327,7 @@ tr.dash-late td strong { color: #b42318; }
   html.rd-space #app { line-height: 1.85; letter-spacing: .02em; word-spacing: .08em; } html.rd-space #app p, html.rd-space #app .stem { margin-bottom: .9em; }
   html.rd-dark { filter: invert(1) hue-rotate(180deg); background: #fff; } html.rd-dark img, html.rd-dark video, html.rd-dark iframe { filter: invert(1) hue-rotate(180deg); } /* photos and videos look normal; drawn figures turn light-on-dark with the page */
 </style>
-<script src="sylogist.js?v=2"></script>
+<script src="sylogist.js?v=3"></script>
 </head>
 <body>
 <div class="school"><img class="school-logo" src="atoka-logo.png" alt="Atoka Public Schools"><span class="school-sub">Mathematics</span></div>
@@ -40118,7 +40118,11 @@ function dashAssignment(a) {
     best.length || notStarted.length ? el('button', { class: 'btn secondary', style: 'margin-top:0;padding:7px 14px', title: 'Copy these scores for the Fill Sylogist bookmark', onclick: async (e) => {
       const missing = [...wip.map((p) => p.name), ...lost.map((p) => p.name), ...notStarted.map((s) => s.full)];
       const zero = missing.length ? confirm(`${missing.length} student${missing.length === 1 ? ' hasn’t' : 's haven’t'} turned it in${DASH.period ? '' : ' (in all periods)'}.\n\nOK = put 0 for them in Sylogist\nCancel = leave their boxes blank`) : false;
-      const ok = await SYLOGIST.copy([...best.map((r) => ({ name: r.name, score: 100 * r.pct })), ...missing.map((n) => ({ name: n, score: zero ? 0 : '' }))], `${a.title}${DASH.period ? ' · ' + DASH.period + ' period' : ''}`);
+      const also = (n, per) => { // the roster name and nicknames too, so Fill Sylogist matches whichever one Sylogist uses
+        const k = norm(n), r = (DASH.data.roster || []).find((x) => (!per || x.period === per) && (norm(x.full) === k || String(x.aliases || '').split(',').some((y) => norm(y) === k)));
+        return r ? [r.full, ...String(r.aliases || '').split(',')].map((y) => y.trim()).filter((y) => y && norm(y) !== k) : [];
+      };
+      const ok = await SYLOGIST.copy([...best.map((r) => ({ name: r.name, also: also(r.name, r.period), score: 100 * r.pct })), ...missing.map((n) => ({ name: n, also: also(n, DASH.period), score: zero ? 0 : '' }))], `${a.title}${DASH.period ? ' · ' + DASH.period + ' period' : ''}`);
       const b = e.target, t = b.textContent; b.textContent = ok ? '✓ Copied — now use Fill Sylogist' : 'Couldn’t copy'; setTimeout(() => (b.textContent = t), 4000);
     } }, '📋 Copy for Sylogist') : '',
     (best.length || notStarted.length) && window.SYLOGIST && SYLOGIST.orderPanel ? el('button', { class: 'btn secondary', style: 'margin-top:0;padding:7px 14px', title: 'For a computer where the Fill Sylogist bookmark doesn’t work: the scores in gradebook order to type in', onclick: (e) => {
@@ -43716,6 +43720,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-10', text: 'Fill Sylogist now matches students whose name is spelled differently in Sylogist: it uses the nicknames on your Classes & roster page, and if a first name is just one letter off (Andrew / Andrez) it fills the score but outlines it in orange and lists it so you can check it. No need to re-drag the bookmark.' },
   { date: '2026-12-10', text: 'Students can now see all of their assignments and grades: a 📋 See all my assignments and grades link on the start screen and after turning in shows their average, each assignment’s score (best try, plus every try), what’s missing or past due, what they started but didn’t turn in, and links to start what’s left. They must be signed in with Google, so no one can see another student’s grades. You can also post the page itself in Classroom: your practice page address with ?grades=1 on the end.' },
   { date: '2026-12-09', text: 'The Results dashboard opens faster: it shows the results it loaded last time right away (with a yellow “Showing results as of…” note) and swaps in the newest a few seconds later. Your Sheet also keeps a short summary of each student’s saved work, so it no longer unpacks everyone’s whole work (drawings included) on every load. Lock forgets the saved copy on that computer.' },
   { date: '2026-12-08', text: 'Same questions for everyone: students with the Shorter assignments accommodation now get every question, unless you check the new box under it to give them fewer of the same questions. Their other accommodations (3 answer choices, extra time, read aloud, and so on) still apply either way.' },

@@ -36,7 +36,17 @@
       text = String(text || '').trim();
       if (!text.startsWith(TAG)) return say('The copied scores weren’t found. On the Results dashboard (or the crossword Results), click 📋 Copy for Sylogist first, then come back and click this bookmark.');
       let data; try { data = JSON.parse(text.slice(TAG.length)); } catch (e) { return say('The copied scores couldn’t be read. Copy them again.'); }
-      const list = data.rows.map((r) => Object.assign({ p: parts(r.name), used: false }, r));
+      const list = data.rows.map((r) => { // a student's nicknames count as more ways to match
+        const p = parts(r.name); (r.also || []).forEach((n) => { p.alts = p.alts.concat(parts(n).alts); });
+        return Object.assign({ p, used: false }, r);
+      });
+      const near = (a, b) => { // one letter off (ANDREW / ANDREZ), for names of 4+ letters
+        if (a === b) return true; if (a.length < 4 || b.length < 4 || Math.abs(a.length - b.length) > 1) return false;
+        let i = 0, j = 0, d = 0;
+        while (i < a.length && j < b.length) { if (a[i] === b[j]) { i++; j++; continue; } if (++d > 1) return false; if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; } }
+        return d + (a.length - i) + (b.length - j) <= 1;
+      };
+      const close = (a, b) => a.alts.some((x) => b.alts.some((y) => x.last && x.last === y.last && near(x.first.split(' ')[0] || '', y.first.split(' ')[0] || '')));
       // the column: the clicked box's position among the score boxes in its row
       const boxesIn = (tr) => [...tr.querySelectorAll('input')].filter(isBox);
       const row0 = box.closest('tr'); if (!row0) return say('That box isn’t in the gradebook table. Click a student’s score box.');
@@ -56,7 +66,7 @@
         if (all.length === rows.length) names = all;
         else return say('The student names couldn’t be found next to these score boxes, so nothing was filled in.');
       }
-      const filled = [], noScore = [];
+      const filled = [], noScore = [], guessed = [];
       rows.forEach((tr, i) => {
         const nm = names[i]; if (!nm) return;
         const p = parts(nm);
@@ -66,6 +76,10 @@
           const c = list.filter((r) => !r.used && r.p.last && p.last.startsWith(r.p.last) && (r.p.first.split(' ')[0] || '') === fa);
           if (c.length === 1 && !rows.some((t2, j) => j !== i && names[j] && parts(names[j]).last.startsWith(c[0].p.last) && (parts(names[j]).first.split(' ')[0] || '') === fa)) hit = c[0];
         }
+        if (!hit) { // a one-letter difference in the first name, only when exactly one student fits both ways
+          const c = list.filter((r) => !r.used && close(p, r.p));
+          if (c.length === 1 && !rows.some((t2, j) => j !== i && names[j] && close(parts(names[j]), c[0].p))) { hit = c[0]; hit.guess = true; }
+        }
         if (!hit || hit.score === '' || hit.score == null) { noScore.push(nm); return; }
         hit.used = true;
         const input = boxesIn(tr)[col], v = String(hit.score);
@@ -74,11 +88,12 @@
         if (setter && setter.set) setter.set.call(input, v); else input.value = v;
         ['input', 'keyup', 'change'].forEach((t) => input.dispatchEvent(new Event(t, { bubbles: true })));
         input.blur();
-        input.style.outline = '3px solid #2e7d32';
-        filled.push(nm);
+        input.style.outline = hit.guess ? '3px solid #e67e22' : '3px solid #2e7d32';
+        filled.push(nm); if (hit.guess) guessed.push(`${nm}  ←  ${hit.name}`);
       });
       const extra = list.filter((r) => !r.used && r.score !== '' && r.score != null).map((r) => r.name);
       say(`${data.title ? data.title + '\n' : ''}Filled in ${filled.length} score${filled.length === 1 ? '' : 's'} (outlined in green). Nothing is saved yet: look them over, then save in Sylogist.` +
+        (guessed.length ? `\n\nCHECK THESE (outlined in orange): the spelling is one letter different, so make sure it’s the same student:\n${guessed.join('\n')}\n(Adding the other spelling as a nickname on the Classes & roster page makes it match for sure.)` : '') +
         (noScore.length ? `\n\nLeft blank (no score copied for them):\n${noScore.join('\n')}` : '') +
         (extra.length ? `\n\nCopied, but not found on this page (a different period, or a different name in Sylogist):\n${extra.join('\n')}` : ''));
     };
@@ -92,7 +107,7 @@
 
   // rows: [{ name, score }] with score a number (percent) or '' for none
   async function copy(rows, title) {
-    const text = TAG + JSON.stringify({ title: title || '', rows: rows.map((r) => ({ name: r.name, score: r.score === '' || r.score == null ? '' : Math.round(r.score * 100) / 100 })) });
+    const text = TAG + JSON.stringify({ title: title || '', rows: rows.map((r) => ({ name: r.name, also: r.also || [], score: r.score === '' || r.score == null ? '' : Math.round(r.score * 100) / 100 })) });
     try { await navigator.clipboard.writeText(text); return true; }
     catch (e) { const t = document.createElement('textarea'); t.value = text; document.body.append(t); t.select(); const ok = document.execCommand('copy'); t.remove(); return ok; }
   }
