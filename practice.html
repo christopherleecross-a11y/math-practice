@@ -9905,6 +9905,22 @@ function matrixCanvas(text, font, lh) {
   return cv;
 }
 function textCanvas(text, width, font = TEXT_FONT, lh = TEXT_LH) {
+  // a piecewise function typed inline, f(x) = { x + 3, x ≤ −2;  1, −2 < x ≤ 1;  2x, x > 1 }, is drawn the usual way: a brace with the pieces stacked
+  const pw = typeof text === 'string' && /([a-zA-Z])\(([a-z])\)\s*=\s*\{\s*([^{}]+?)\s*\}/.exec(unM(text));
+  if (pw) {
+    const pieces = pw[3].split(/\s*;\s*/).filter(Boolean).map((t) => { const k = t.lastIndexOf(', '); return k > 0 ? [t.slice(0, k).trim(), t.slice(k + 2).trim()] : null; });
+    if (pieces.length >= 2 && pieces.every(Boolean)) {
+      const plain = unM(text), before = plain.slice(0, pw.index).trim(), after = plain.slice(pw.index + pw[0].length).replace(/^\s*[.,;]?\s*/, '').trim();
+      const probe = document.createElement('canvas').getContext('2d'); probe.font = 'italic 18px Times, serif';
+      const nameW = probe.measureText(`${pw[1]}(${pw[2]}) =`).width; probe.font = '17px Times, serif';
+      const pwW = Math.min(width, Math.ceil(8 + nameW + 30 + Math.max(...pieces.map(([a]) => probe.measureText(a + ',').width)) + 22 + Math.max(...pieces.map(([, b]) => probe.measureText(b).width)) + 12));
+      const pc = makeCanvas(pwW, 14 + pieces.length * 30); pwDrawFit(pw[1], pieces, pw[2])(pc);
+      const kids = [before && textCanvas(before, width, font, lh), pc, after && textCanvas(after, width, font, lh)].filter(Boolean);
+      const cv = makeCanvas(width, kids.reduce((h, k) => h + k._h, 0)); cv.style.maxWidth = '100%'; cv.style.width = width + 'px';
+      let y = 0; kids.forEach((k) => { cv._ctx.drawImage(k, k === pc ? 14 : 0, y, k._w, k._h); y += k._h; });
+      return cv;
+    }
+  }
   if (MATRIX_TEXT.test(String(text).trim())) return matrixCanvas(String(text), font, lh);
   text = autoMath(text);
   if (hasM(text)) return mathTextCanvas(text, width, font, lh);
@@ -36033,11 +36049,11 @@ function registerCustomUrl(url) {
   return key;
 }
 // A piecewise function written in a question as “f(x) = A if x < c;   B if x ≥ c.” is shown the usual way instead: f(x) = { A, if x < c / B, if x ≥ c } with a brace.
-function pwDrawFit(name, pieces) {
+function pwDrawFit(name, pieces, v = 'x') {
   return (cv) => {
     const c = cv._ctx, W = cv._w, H = cv._h, n = pieces.length, lh = 30, top = (H - n * lh) / 2;
     c.clearRect(0, 0, W, H); c.fillStyle = '#1d1d1b'; c.textBaseline = 'middle';
-    c.font = 'italic 18px Times, serif'; const nameW = c.measureText(`${name}(x) =`).width; c.textAlign = 'left'; c.fillText(`${name}(x) =`, 8, H / 2);
+    c.font = 'italic 18px Times, serif'; const nameW = c.measureText(`${name}(${v}) =`).width; c.textAlign = 'left'; c.fillText(`${name}(${v}) =`, 8, H / 2);
     c.font = '17px Times, serif'; const ruleW = Math.max(...pieces.map(([t]) => c.measureText(t + ',').width));
     const bx = 8 + nameW + 14, y0 = top + 2, y1 = top + n * lh - 2, ym = H / 2;
     c.strokeStyle = '#1d1d1b'; c.lineWidth = 1.6;
@@ -43720,6 +43736,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-10', subjects: ['precalc'], text: 'Piecewise functions in Pre-Calculus questions (P.5 evaluating and tables, P.6 increasing and decreasing) are now written the usual way, with a brace and the pieces stacked, instead of on one line with semicolons.' },
   { date: '2026-12-10', text: 'Fill Sylogist now matches students whose name is spelled differently in Sylogist: it uses the nicknames on your Classes & roster page, and if a first name is just one letter off (Andrew / Andrez) it fills the score but outlines it in orange and lists it so you can check it. No need to re-drag the bookmark.' },
   { date: '2026-12-10', text: 'Students can now see all of their assignments and grades: a 📋 See all my assignments and grades link on the start screen and after turning in shows each assignment’s score (best try, plus every try), what’s missing or past due, what they started but didn’t turn in, and links to start what’s left. They must be signed in with Google, so no one can see another student’s grades. You can also post the page itself in Classroom: your practice page address with ?grades=1 on the end.' },
   { date: '2026-12-09', text: 'The Results dashboard opens faster: it shows the results it loaded last time right away (with a yellow “Showing results as of…” note) and swaps in the newest a few seconds later. Your Sheet also keeps a short summary of each student’s saved work, so it no longer unpacks everyone’s whole work (drawings included) on every load. Lock forgets the saved copy on that computer.' },
