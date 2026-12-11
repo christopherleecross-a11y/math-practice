@@ -26303,7 +26303,11 @@ function g3TFig({ phi, labs = [], marks = [], arrows = true, names = null, bend 
   const angs = [];
   rays.forEach(([p, q, v], i) => {
     const lab = labs[i] || '', num = /^\d{1,2}$/.test(lab);
-    if (lab) angs.push({ v, p, q, lab, red: num, mark: !num && marks.includes(i) ? true : false, r: num ? 15 : 24, far: num ? 12 : 26 });
+    // a given measure gets an arc so it's clear which angle it is (and sits just outside the arc); numbered angles sit right in the corner of their angle
+    // narrow angles push the label farther out along the middle of the angle so it never touches either side
+    const u1 = VEC.sub(pts[p], pts[v]), u2 = VEC.sub(pts[q], pts[v]), ang = Math.acos(Math.max(-1, Math.min(1, (u1[0] * u2[0] + u1[1] * u2[1]) / Math.hypot(...u1) / Math.hypot(...u2))));
+    const half = Math.sin(ang / 2), need = (num ? 11 : 6 + 4.2 * lab.length) / Math.max(0.2, half); // label half-size ÷ sin(half the angle)
+    if (lab) angs.push({ v, p, q, lab, red: num, mark: !num, r: num ? 12 : 18, far: Math.max(num ? 9 : 14, need - (num ? 12 : 18)) });
     else if (marks.includes(i)) angs.push({ v, p, q, r: 20, red: true });
   });
   const txt = [];
@@ -43738,6 +43742,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-10', subjects: ['geometry'], text: 'Chapter 3 parallel-lines figures: the given angle measure now has an arc showing exactly which angle it is, and the numbered angles sit snugly inside their own angle (farther out in narrow angles), so it’s clear which angle ∠1 and ∠2 mean.' },
   { date: '2026-12-10', subjects: ['precalc'], text: 'Piecewise functions in Pre-Calculus questions (P.5 evaluating and tables, P.6 increasing and decreasing) are now written the usual way, with a brace and the pieces stacked, instead of on one line with semicolons.' },
   { date: '2026-12-10', text: 'Fill Sylogist now matches students whose name is spelled differently in Sylogist: it uses the nicknames on your Classes & roster page, and if a first name is just one letter off (Andrew / Andrez) it fills the score but outlines it in orange and lists it so you can check it. No need to re-drag the bookmark.' },
   { date: '2026-12-10', text: 'Students can now see all of their assignments and grades: a 📋 See all my assignments and grades link on the start screen and after turning in shows each assignment’s score (best try, plus every try), what’s missing or past due, what they started but didn’t turn in, and links to start what’s left. They must be signed in with Google, so no one can see another student’s grades. You can also post the page itself in Classroom: your practice page address with ?grades=1 on the end.' },
