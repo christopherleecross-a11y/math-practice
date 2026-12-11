@@ -37494,7 +37494,7 @@ async function begin(setKey, period, name, teacher, teacherAttempt = 1, rid = nu
   document.getElementById('subtitle').textContent = `${SUBJECTS[SETS[setKey].subject] || ''} · ${name}${PREVIEW && period === 'Preview' ? '' : ` · ${period} period`}` + (REVIEW ? ' · practice, not graded' : PREVIEW ? ' · preview, not saved' : '');
   if (TPREVIEW && !teacher) document.getElementById('subtitle').append(' ', el('button', { class: 'btn secondary', type: 'button', style: 'margin:0 0 0 8px;padding:4px 12px;font-size:14px', title: 'Start over with a different set of numbers',
     onclick: () => { if (setting(setKey, 'same') && SETS[setKey].custom && state && state.setKey === setKey) { state.qs.forEach((_, i) => previewNewQ(i, true)); pickBar(); window.scrollTo(0, 0); return; } // same for everyone: a new version of every question
-      if (((store.get(`practice:${CONFIG.SALT}:${setKey}:${period}:${PREVIEW_ID}`) || {}).answers || []).some((a) => a != null && a !== '' && !(Array.isArray(a) && !a.some((x) => x != null && x !== ''))) && !confirm('Start over with new questions? Your answers on this page will be cleared.')) return; PREVIEW_ID = 'preview' + Math.random().toString(36).slice(2, 8); window.scrollTo(0, 0); begin(setKey, period, name, false, 1, null, true); } }, '🔄 New questions'), el('button', { class: 'btn secondary', type: 'button', style: 'margin:0 0 0 8px;padding:4px 12px;font-size:14px', title: 'Show the questions one at a time, large, for the TV', onclick: () => previewTV(0) }, '📺 Show on the TV'),
+      if (((store.get(`practice:${CONFIG.SALT}:${setKey}:${period}:${PREVIEW_ID}`) || {}).answers || []).some((a) => a != null && a !== '' && !(Array.isArray(a) && !a.some((x) => x != null && x !== ''))) && !confirm('Start over with new questions? Your answers on this page will be cleared.')) return; PREVIEW_ID = 'preview' + Math.random().toString(36).slice(2, 8); window.scrollTo(0, 0); begin(setKey, period, name, false, 1, null, true); } }, '🔄 New questions'), el('button', { class: 'btn secondary', type: 'button', style: 'margin:0 0 0 8px;padding:4px 12px;font-size:14px', title: 'Show the questions one at a time, large, for the TV', onclick: () => previewTV(0) }, '📺 Show on the TV'), el('button', { class: 'btn secondary', type: 'button', style: 'margin:0 0 0 8px;padding:4px 12px;font-size:14px', title: 'Every question with its answer and worked solution, ready to print', onclick: () => printStudyGuide() }, '🖨 Study guide with solutions'),
       el('button', { class: 'btn secondary', type: 'button', style: 'margin:0 0 0 8px;padding:4px 12px;font-size:14px', title: 'Show the questions on the TV and work them on an iPad from anywhere in the room', onclick: () => { previewTV(0); const b = [...document.querySelectorAll('#tvShow button')].find((x) => x.textContent.startsWith('📱')); if (b) b.click(); } }, '📱 iPad'));
   const sid = sidOf(name, rid);
   const base = `practice:${CONFIG.SALT}:${setKey}:${period}:${sid}`;
@@ -37860,6 +37860,48 @@ async function myGradesScreen() {
   box.append(el('div', { style: 'overflow-x:auto' }, tb));
 }
 
+/* ---------- 🖨 Study guide with solutions ----------
+   From "Try it as a student" (or an answer key): every question as students see it, its figure and choices, the answer, and the
+   worked solution, on a printable page (math drawn the same way as on the site: stacked fractions, full radical bars).
+   With "Same questions for everyone" this is the class's exact assignment. */
+function printStudyGuide() {
+  if (!state || !state.qs) return;
+  const W = 640, esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const img = (cv, w) => `<img src="${cv.toDataURL('image/png')}" style="width:${Math.min(w || cv._w || W, W)}px;max-width:100%;display:block">`;
+  const nodeHtml = (node) => { // a DOM node with canvases → html with images
+    const c = node.cloneNode(true), src = [...node.querySelectorAll('canvas')], dst = [...c.querySelectorAll('canvas')];
+    if (node.tagName === 'CANVAS') return img(node);
+    dst.forEach((d, k) => { const im = document.createElement('img'); im.src = src[k].toDataURL('image/png'); im.style.cssText = `width:${Math.min(src[k]._w || 600, W)}px;max-width:100%;display:block`; d.replaceWith(im); });
+    return c.outerHTML;
+  };
+  const title = document.getElementById('title').textContent || 'Study guide';
+  let qs = '';
+  state.qs.forEach((q, i) => {
+    let h = `<div class="q"><div class="n">${i + 1}.${q.bonus ? ' <span class="bonus">★ Bonus</span>' : ''} <span class="topic">${esc(q.topic || '')}</span></div>` + img(textCanvas(q.stem, W), W);
+    if (q.draw) { try { const cv = q.size ? makeCanvas(q.size[0], q.size[1]) : makeCanvas(560, 300); q.draw(cv); h += img(cv, Math.min(q.size ? q.size[0] : 560, 520)); } catch (e) {} }
+    if (q.mode !== 'fr' && Array.isArray(q.choices)) h += '<div class="ch">' + q.choices.map((c, j) => `<div class="c${j === q.answer ? ' right' : ''}"><b>${LETTERS[j]}.</b>${img(textCanvas(c, 520, '17px "Times New Roman", Times, serif', 24))}</div>`).join('') + '</div>';
+    const ans = q.mode === 'fr' && q.fr ? q.fr.display : Array.isArray(q.choices) ? `${LETTERS[q.answer]}. ${q.choices[q.answer]}` : '';
+    if (ans) h += `<div class="ans"><b>Answer:</b> ${nodeHtml(textCanvas(ans, W - 80, '17px "Times New Roman", Times, serif', 24))}</div>`;
+    if (q.solution) h += `<div class="sol"><b>Solution</b>${nodeHtml(solNode(q.solution))}</div>`;
+    qs += h + '</div>';
+  });
+  const w = window.open('', '_blank');
+  if (!w) { alert('Your browser blocked the new tab. Allow pop-ups for this page, then try again.'); return; }
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}: study guide with solutions</title><style>
+    body{font:15px/1.4 "Times New Roman",Times,serif;color:#1d1d1b;max-width:720px;margin:20px auto;padding:0 16px}
+    h1{font:700 22px Arial,sans-serif;margin:0 0 2px} .sub{font:13px Arial,sans-serif;color:#555;margin:0 0 14px}
+    .q{border-top:1px solid #bbb;padding:12px 0 10px;break-inside:avoid;page-break-inside:avoid}
+    .n{font:700 15px Arial,sans-serif;margin:0 0 4px} .topic{font:400 12px Arial,sans-serif;color:#666;margin-left:6px} .bonus{color:#8a6d0f}
+    .ch{margin:6px 0 0 6px} .c{display:flex;gap:6px;align-items:flex-start;margin:2px 0} .c b{font-family:Arial,sans-serif;min-width:20px} .c.right b{color:#2e7d32}
+    .ans{display:flex;gap:8px;align-items:center;margin:8px 0 0;font-family:Arial,sans-serif} .ans b{color:#2e7d32}
+    .sol{margin:6px 0 0;padding:6px 10px;background:#f6f6f2;border-left:3px solid #2e7d32;white-space:pre-wrap;font-family:Arial,sans-serif;font-size:14px} .sol b{display:block;font-size:12px;color:#555;margin-bottom:2px}
+    .sol .sol{border:0;padding:0;margin:0;background:none} .bar{font:14px Arial,sans-serif;margin:0 0 14px} button{font:600 14px Arial,sans-serif;padding:6px 14px}
+    @media print{.bar{display:none} body{margin:0}}
+  </style></head><body><div class="bar"><button onclick="print()">🖨 Print</button> <span style="color:#555">or Save as PDF from the print window to upload it to Google Drive or Classroom.</span></div>
+  <h1>${esc(title)}</h1><div class="sub">Study guide with answers and worked solutions · ${state.qs.length} questions</div>${qs}</body></html>`);
+  w.document.close();
+}
+
 // one question's card (plus the ★ Bonus intro before the first bonus question), built on its own so a click redraws just that question
 function qNodes(q, i, W = contentWidth(), wm = !state.teacher && CONFIG.WATERMARK !== false) {
   const app = document.createDocumentFragment(), { qs, answers, submitted, teacher } = state;
@@ -37917,7 +37959,7 @@ function render() {
   const W = contentWidth();
   if (submitted) { app.append(resultsCard()); if (SETS[state.setKey] && SETS[state.setKey].act) app.append(actResults()); if (state.mastery) return; }
   if (state.mastery) app.append(masteryCard());
-  if (teacher) app.append(el('div', { class: 'card' }, el('strong', {}, 'Answer key'), el('p', { class: 'small' }, `Version ${state.version}. This is exactly what this student sees.`)));
+  if (teacher) app.append(el('div', { class: 'card' }, el('button', { class: 'btn secondary', type: 'button', style: 'float:right;margin:0;padding:4px 12px;font-size:14px', onclick: () => printStudyGuide() }, '🖨 Print with solutions'), el('strong', {}, 'Answer key'), el('p', { class: 'small' }, `Version ${state.version}. This is exactly what this student sees.`)));
   // long assignments: the first questions right away, the rest a few at a time so the page is usable at once on a slow Chromebook
   const RENDER_ID = (render._id = (render._id || 0) + 1), first = qs.length > 16 ? 10 : qs.length;
   qs.slice(0, first).forEach((q, i) => app.append(qNodes(q, i, W, wm)));
@@ -43889,6 +43931,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-11', text: 'New 🖨 Study guide with solutions button (at the top of Try it as a student, and on answer keys): every question with its figure, choices, the answer, and the worked solution, on one printable page. With Same questions for everyone it’s exactly what the class gets, so you can hand it out for review. Print it, or Save as PDF to post in Classroom.' },
   { date: '2026-12-11', text: 'Long assignments (like a 50+ question semester review) are much faster on Chromebooks: the first questions show right away while the rest load in, clicking an answer or Check redraws only that question instead of the whole page, and drawings use less memory on Chromebooks.' },
   { date: '2026-12-11', text: 'Students’ My assignments & grades page has three new tabs. 📈 My skills: every kind of question they’ve done, marked Strong, Getting there, or Needs work. 🔁 Missed questions: the kinds they missed, by section, each with Try another. 📚 Lesson library: every lesson’s notes and class examples (with Show how), vocabulary flashcards, and practice. All practice opens an ungraded copy with new numbers, Check with 3 tries, hints, worked examples, and videos; nothing is sent to you. Skills and missed questions fill in from assignments turned in from now on.' },
   { date: '2026-12-10', subjects: ['precalc'], text: 'Worked examples and solutions: “cos π/4” is now drawn as cos of π/4 (the fraction is the angle), not as cos π over 4. This fixes the half-angle examples, where 1 − cos(π/4) showed as 1 − (cos π)/4, and the tangent line there is now one fraction.' },
@@ -44040,7 +44083,7 @@ function helpScreen(open) {
         [B('Find a topic: '), 'type it in the search box above the list of question types (for example, “vertical and horizontal lines” or “9.4”). Only the matching question types show; clear the box to see everything again.'],
         ['Choose the settings above the list: tries per question, attempts, ', B('Lockdown mode'), ' (for tests), ', B('Homework help'), ' (hints, worked examples, videos, TI-Nspire steps, AI mistake help, and notes — pick any of them, and leave it off for tests), and the Desmos calculator.'],
         [B('🎯 Mastery mode'), ' (like IXL’s SmartScore): pick a goal of 80, 90 or 100. Students get one question at a time, made fresh from the question types you chose, and a SmartScore that rises with right answers (more slowly past 70 and 90) and drops with misses. After a miss they see the worked solution. Reaching the goal is 100%; turning it in short of it is the SmartScore ÷ the goal.'],
-        ['Click ', B('Try it as a student'), ' to see exactly what students will get. Nothing you do there is graded.'],
+        ['Click ', B('Try it as a student'), ' to see exactly what students will get. Nothing you do there is graded. Its ', B('🖨 Study guide with solutions'), ' button makes a printable page of every question with its answer and worked solution (with Same questions for everyone, it matches what the class gets).'],
         ['Click ', B('Copy link'), ' or ', B('📤 Assign in Google Classroom'), ' (next step).']),
       P('To change one later: ', B('Edit an assignment you already made'), ' at the top of the same tab.'),
       P(B('Calculator questions: '), 'search “TI-Nspire screen” to find question types that show a drawn TI-Nspire screen (regression results, One-Variable Statistics, Normal Cdf, a calculator stuck in radian mode) and ask what it means.'),
