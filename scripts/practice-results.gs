@@ -88,7 +88,7 @@
  * Without the password the script returns nothing, so students can't see anyone's scores. After 10 wrong
  * passwords in 15 minutes it stops answering for 15 minutes. This Sheet still stores everything.
  */
-var SCRIPT_BUILD = '2026-12-10.1'; // which copy this is (Check for updates now shows it)
+var SCRIPT_BUILD = '2026-12-11.1'; // which copy this is (Check for updates now shows it)
 
 
 // Each subject gets its own tab (Geometry, Pre-Calculus, ACT Prep). Created automatically.
@@ -1267,11 +1267,14 @@ function pSum_(data, updated) {
   if (!x) return JSON.stringify({ u: Number(updated) || 0, bad: 1 });
   if (x.reset) return JSON.stringify({ u: Number(updated) || 0, reset: 1 });
   const sv = x.saved || {}, ans = sv.answers || [], st = sv.status || {}, tries = sv.tries || {};
+  const pts = sv.submitted && typeof sv.submitted.pts === 'string' ? sv.submitted.pts : '';
   const q = ans.map(function (a, i) {
+    if (pts[i]) return pts[i] === 'c' ? 'c' : pts[i] === 'p' ? 'p' : 'x'; // turned in: graded right / partly / missed
     if (st[i] === 'correct') return 'c'; if (st[i] === 'locked') return 'x'; if (tries[i] > 0) return 't';
     return pBlank_(a) ? '-' : 'a';
   }).join('');
-  const o = { u: Number(updated) || 0, q: q, n: ans.length, a: ans.filter(function (a) { return !pBlank_(a); }).length, c: typeof x.correct === 'number' ? x.correct : null,
+  const tp = (sv.sig || []).map(function (g) { return String(g || '').split(':')[0]; }).join(','); // each question's type, for the student's My skills
+  const o = { v: 2, u: Number(updated) || 0, q: q, tp: tp, n: ans.length, a: ans.filter(function (a) { return !pBlank_(a); }).length, c: typeof x.correct === 'number' ? x.correct : null,
     w: Number(sv.tabAways) || 0, f: sv.frozen && !sv.submitted ? 1 : 0, at: (x.meta && x.meta.attempt) || 1, st: Number(sv.started) || 0 };
   if (sv.submitted) { o.s = 1; o.ss = Number(sv.submitted.score); o.sn = Number(sv.submitted.total); o.sa = Number(sv.submitted.at) || 0; }
   if (sv.mastery) o.ms = { score: Number(sv.mastery.score) || 0, goal: Number(sv.mastery.goal) || 0, n: Number(sv.mastery.n) || 0, right: Number(sv.mastery.right) || 0, log: (sv.mastery.log || []).slice(-12) };
@@ -1286,7 +1289,7 @@ function progressSummaries_(psh, since) {
   head.forEach(function (r, i) {
     const t = Number(r[1]) || 0; if (t < since) return;
     let m = null; try { m = JSON.parse(String(sums[i][0] || '')); } catch (e) {}
-    if (!m || Number(m.u) !== t) stale.push(i);
+    if (!m || Number(m.u) !== t || (!m.reset && !m.bad && m.v !== 2)) stale.push(i);
     out.push({ i: i, r: r, m: m });
   });
   if (stale.length) { // first load after this update (or rows saved by an older script): make their summaries now, once
@@ -2122,9 +2125,10 @@ function myGrades_(d) {
     });
   });
   progressSummaries_(ss.getSheetByName('Progress'), since).forEach(function (o) {
-    const m = o.m || {}, r = o.r; if (m.reset || m.s || !isMe(String(r[2]), r[3])) return;
+    const m = o.m || {}, r = o.r; if (m.reset || !isMe(String(r[2]), r[3])) return;
     const it = item(String(r[0]).split(':')[2] || String(r[4]), String(r[2]), String(r[4]));
-    it.started = { t: Number(r[1]) || 0, answered: m.a || 0, total: m.n || 0 };
+    it.qs = { q: String(m.q || ''), tp: String(m.tp || ''), done: !!m.s }; // the latest attempt, question by question
+    if (!m.s) it.started = { t: Number(r[1]) || 0, answered: m.a || 0, total: m.n || 0 };
   });
   const ash = ss.getSheetByName(POSTED_TAB);
   if (ash && ash.getLastRow() > 1) ash.getRange(2, 1, ash.getLastRow() - 1, Math.min(13, ash.getLastColumn())).getValues().forEach(function (r) {
@@ -2136,7 +2140,7 @@ function myGrades_(d) {
     const it = items[k]; it.tries.sort(function (a, b) { return a.t - b.t; });
     const best = it.tries.reduce(function (b, x) { return !b || x.pct > b.pct ? x : b; }, null), first = it.tries[0];
     return { title: it.title, period: it.period, subject: it.tab, due: it.due, link: it.link,
-      status: it.tries.length ? 'done' : it.started ? 'started' : 'notStarted', best: best ? best.pct : null, tries: it.tries,
+      status: it.tries.length ? 'done' : it.started ? 'started' : 'notStarted', best: best ? best.pct : null, tries: it.tries, qs: it.qs || null,
       late: !!(it.due && (first ? first.t : Date.now()) > it.due + late * 864e5), started: it.started, when: first ? first.t : it.started ? it.started.t : it.posted || 0 };
   }).filter(function (x) { return x.title; });
   out.sort(function (a, b) { return (b.when || 0) - (a.when || 0); });

@@ -456,7 +456,11 @@ const TEACHERS = {
   },
 };
 // "Try it as a student" from the builder: no Google sign-in, and nothing is saved to the gradebook
-const PREVIEW = new URLSearchParams(location.search).has('preview');
+// review=1: a student's own ungraded practice (from My skills, Missed questions, or the Lesson library) — like the teacher's preview, nothing is
+// saved or sent, but without the teacher's tools. TPREVIEW is only the teacher's "Try it as a student".
+const REVIEW = new URLSearchParams(location.search).has('review');
+const PREVIEW = new URLSearchParams(location.search).has('preview') || REVIEW;
+const TPREVIEW = PREVIEW && !REVIEW;
 const TEACHER_ID = (() => { const t = (new URLSearchParams(location.search).get('t') || '').toLowerCase(); return TEACHERS[t] ? t : ''; })();
 const BASE_TEACHER_NAME = CONFIG.TEACHER_NAME; // the main teacher (before a t= teacher's settings replace it)
 if (TEACHER_ID) Object.assign(CONFIG, TEACHERS[TEACHER_ID]);
@@ -37389,6 +37393,7 @@ function startScreen0(teacher = false) {
     document.getElementById('subtitle').textContent = `${SUBJECTS[SETS[setKey].subject] || ''} · ${CONFIG.TEACHER_NAME}`;
   }
   const pass = teacher || PREVIEW ? null : signinPass();
+  if (REVIEW && !teacher) return begin(setKey, 'Preview', 'Practice', false, 1); // a student's own practice: straight in
   if (PREVIEW && !teacher) card.append(el('div', { style: 'padding:10px 14px;border-radius:10px;background:#fbf1dc;margin-bottom:6px' },
     el('strong', {}, 'Teacher preview. '), 'You’re trying this as a student. Nothing is saved to your gradebook, and Google sign-in is skipped.',
     SETS[setKey] && SETS[setKey].custom && setting(setKey, 'same') ? el('div', { style: 'margin-top:6px' }, el('strong', {}, 'Same questions for everyone is on: '), 'click 🔄 New version on any question until it’s exactly what you want, then click ✓ Use these questions. That makes them the questions every student gets.') : ''));
@@ -37486,8 +37491,8 @@ function startScreen0(teacher = false) {
 async function begin(setKey, period, name, teacher, teacherAttempt = 1, rid = null, noCloud = false) {
   if (!mathReady) { app.innerHTML = '<div class="card">Loading…</div>'; await mathLoading; }
   document.getElementById('title').textContent = SETS[setKey].title;
-  document.getElementById('subtitle').textContent = `${SUBJECTS[SETS[setKey].subject] || ''} · ${name}${PREVIEW && period === 'Preview' ? '' : ` · ${period} period`}` + (PREVIEW ? ' · preview, not saved' : '');
-  if (PREVIEW && !teacher) document.getElementById('subtitle').append(' ', el('button', { class: 'btn secondary', type: 'button', style: 'margin:0 0 0 8px;padding:4px 12px;font-size:14px', title: 'Start over with a different set of numbers',
+  document.getElementById('subtitle').textContent = `${SUBJECTS[SETS[setKey].subject] || ''} · ${name}${PREVIEW && period === 'Preview' ? '' : ` · ${period} period`}` + (REVIEW ? ' · practice, not graded' : PREVIEW ? ' · preview, not saved' : '');
+  if (TPREVIEW && !teacher) document.getElementById('subtitle').append(' ', el('button', { class: 'btn secondary', type: 'button', style: 'margin:0 0 0 8px;padding:4px 12px;font-size:14px', title: 'Start over with a different set of numbers',
     onclick: () => { if (setting(setKey, 'same') && SETS[setKey].custom && state && state.setKey === setKey) { state.qs.forEach((_, i) => previewNewQ(i, true)); pickBar(); window.scrollTo(0, 0); return; } // same for everyone: a new version of every question
       if (((store.get(`practice:${CONFIG.SALT}:${setKey}:${period}:${PREVIEW_ID}`) || {}).answers || []).some((a) => a != null && a !== '' && !(Array.isArray(a) && !a.some((x) => x != null && x !== ''))) && !confirm('Start over with new questions? Your answers on this page will be cleared.')) return; PREVIEW_ID = 'preview' + Math.random().toString(36).slice(2, 8); window.scrollTo(0, 0); begin(setKey, period, name, false, 1, null, true); } }, '🔄 New questions'), el('button', { class: 'btn secondary', type: 'button', style: 'margin:0 0 0 8px;padding:4px 12px;font-size:14px', title: 'Show the questions one at a time, large, for the TV', onclick: () => previewTV(0) }, '📺 Show on the TV'),
       el('button', { class: 'btn secondary', type: 'button', style: 'margin:0 0 0 8px;padding:4px 12px;font-size:14px', title: 'Show the questions on the TV and work them on an iPad from anywhere in the room', onclick: () => { previewTV(0); const b = [...document.querySelectorAll('#tvShow button')].find((x) => x.textContent.startsWith('📱')); if (b) b.click(); } }, '📱 iPad'));
@@ -37693,6 +37698,104 @@ function masteryResults() {
     el('div', { id: 'saveStatus', class: 'status wait' }, ''), el('div', { id: 'workLink', style: 'margin-top:10px' }));
 }
 
+/* ---------- A student's own practice: My skills, Missed questions, Lesson library (tabs on My assignments & grades) ----------
+   Built from the latest attempt of each assignment (each question's type and whether it was right). Practice opens an ungraded
+   copy (review=1): new numbers, Check with 3 tries, hints, worked examples, videos and notes, nothing sent to the teacher. */
+const stuTypeInfo = (tpl) => QUESTION_TYPES.find((x) => x.id === tpl) || null;
+function stuFmt(tpl) { try { const q = TEMPLATES[tpl](mulberry32(7)); return q && q.fr ? 'fr' : ''; } catch { return ''; } }
+function reviewLink(types, title, subject) {
+  const q = new URLSearchParams(); if (TEACHER_ID) q.set('t', TEACHER_ID);
+  q.set('mix', types.filter(([t]) => TEMPLATES[t]).map(([t, n]) => [t, n, stuFmt(t)].filter(Boolean).join('.')).join('_'));
+  q.set('title', title.slice(0, 80)); q.set('subject', subject || ((stuTypeInfo(types[0][0]) || {}).subject) || '');
+  [['retries', '3'], ['checks', '1'], ['hints', '1'], ['more', '1'], ['desmos', '1'], ['lock', '0'], ['g', '2'], ['review', '1']].forEach(([k, v]) => q.set(k, v));
+  return location.origin + location.pathname + '?' + q.toString();
+}
+const practiceBtn = (types, title, subject, label = '✏️ Practice') => el('a', { class: 'btn secondary', href: reviewLink(types, title, subject), target: '_blank', rel: 'noopener', style: 'margin:0;padding:4px 12px;font-size:14px;text-decoration:none;display:inline-block' }, label);
+// every question of the latest attempts: { tpl, r: 'c' right | 'p' partly | 'x' missed | 't' missed so far, title }
+function stuQuestions(items) {
+  const out = [];
+  items.forEach((x) => { if (!x.qs || !x.qs.tp) return; const tp = x.qs.tp.split(','); [...x.qs.q].forEach((r, i) => { if (tp[i] && TEMPLATES[tp[i]] && 'cpxt'.includes(r)) out.push({ tpl: tp[i], r, title: x.title }); }); });
+  return out;
+}
+const stuNote = (t) => el('p', { class: 'small', style: 'margin:0 0 10px' }, t);
+function stuSkillsPanel(items) {
+  const card = el('div', { class: 'card' }), Q = stuQuestions(items).filter((x) => x.r !== 't'), by = {};
+  Q.forEach((x) => { const b = (by[x.tpl] = by[x.tpl] || { n: 0, s: 0 }); b.n++; b.s += x.r === 'c' ? 1 : x.r === 'p' ? 0.5 : 0; });
+  card.append(el('h3', { style: 'margin:0 0 4px' }, '📈 My skills'), stuNote('Every kind of question you’ve done this year, from your latest try on each assignment. Practice the ones that need work: you get new numbers, hints, and worked examples, and it isn’t graded.'));
+  const rows = Object.entries(by).map(([tpl, b]) => ({ tpl, ...b, p: b.s / b.n, T: stuTypeInfo(tpl) || { label: tpl, section: '' } }));
+  if (!rows.length) { card.append(el('p', {}, 'Nothing here yet. Your skills show up after you work on an assignment (starting with assignments turned in from now on).')); return card; }
+  const lvl = (r) => (r.n < 2 ? ['Just started', '#6b7280', 3] : r.p >= 0.85 ? ['✅ Strong', '#2e7d32', 2] : r.p >= 0.6 ? ['Getting there', '#b26a00', 1] : ['Needs work', '#c0392b', 0]);
+  rows.sort((a, b) => lvl(a)[2] - lvl(b)[2] || a.p - b.p);
+  const tb = el('table', { style: 'width:100%;border-collapse:collapse;font-size:15px' }, el('tr', {}, ...['Skill', 'Right', '', ''].map((h) => el('th', { style: 'text-align:left;padding:6px;border-bottom:2px solid var(--line)' }, h))));
+  rows.forEach((r) => { const [t, c] = lvl(r), td = (v, st = '') => el('td', { style: 'padding:6px;border-bottom:1px solid var(--line);vertical-align:top;' + st }, v);
+    tb.append(el('tr', {}, td(el('div', {}, el('strong', {}, r.T.label), el('div', { class: 'small' }, r.T.section))), td(`${Math.round(r.s * 10) / 10} of ${r.n}`, 'white-space:nowrap'),
+      td(el('span', { style: `color:${c};font-weight:700` }, t), 'white-space:nowrap'), td(practiceBtn([[r.tpl, 3]], 'Practice: ' + r.T.label, r.T.subject))));
+  });
+  const weak = rows.filter((r) => lvl(r)[2] <= 1).slice(0, 10);
+  if (weak.length > 1) card.append(el('div', { style: 'margin:0 0 10px' }, practiceBtn(weak.map((r) => [r.tpl, 2]), 'Practice: my skills that need work', weak[0].T.subject, `✏️ Practice all ${weak.length} that need work`)));
+  card.append(el('div', { style: 'overflow-x:auto' }, tb));
+  return card;
+}
+function stuMissedPanel(items) {
+  const card = el('div', { class: 'card' }), Q = stuQuestions(items).filter((x) => x.r !== 'c'), by = {};
+  Q.forEach((x) => { const b = (by[x.tpl] = by[x.tpl] || { n: 0, from: new Set() }); b.n++; b.from.add(x.title); });
+  card.append(el('h3', { style: 'margin:0 0 4px' }, '🔁 Missed questions'), stuNote('The kinds of questions you missed (or only partly got) this year, grouped by section. Try another one like it: new numbers, Check with 3 tries, hints, worked examples, and a video. It isn’t graded.'));
+  const rows = Object.entries(by).map(([tpl, b]) => ({ tpl, ...b, T: stuTypeInfo(tpl) || { label: tpl, section: 'Other' } }));
+  if (!rows.length) { card.append(el('p', {}, Q.length === 0 && !stuQuestions(items).length ? 'Nothing here yet. Questions you miss show up here (starting with assignments turned in from now on).' : '🎉 No missed questions on your latest tries.')); return card; }
+  card.append(el('div', { style: 'margin:0 0 10px' }, practiceBtn(rows.slice(0, 15).map((r) => [r.tpl, 2]), 'Practice: my missed questions', rows[0].T.subject, `✏️ Practice all of them (${Math.min(rows.length, 15)} kinds)`)));
+  const secs = {}; rows.forEach((r) => (secs[r.T.section] = secs[r.T.section] || []).push(r));
+  Object.keys(secs).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).forEach((sec) => {
+    card.append(el('div', { style: 'font-weight:700;margin:12px 0 4px' }, sec));
+    secs[sec].forEach((r) => card.append(el('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--line)' },
+      el('div', { style: 'flex:1;min-width:220px' }, el('strong', {}, r.T.label), el('div', { class: 'small' }, `Missed ${r.n} time${r.n === 1 ? '' : 's'} · ${[...r.from].join(', ')}`)),
+      practiceBtn([[r.tpl, 3]], 'Try another: ' + r.T.label, r.T.subject, '🔄 Try another'))));
+  });
+  return card;
+}
+function stuLibraryPanel(items) {
+  const card = el('div', { class: 'card' });
+  card.append(el('h3', { style: 'margin:0 0 4px' }, '📚 Lesson library'), stuNote('Every lesson’s notes and examples (with answers), its vocabulary, and practice (with videos in the homework help). Open the section you need.'));
+  const used = new Set(stuQuestions(items).map((x) => (stuTypeInfo(x.tpl) || {}).subject).filter(Boolean));
+  items.forEach((x) => { const s = Object.keys(SUBJECTS).find((k) => SUBJECTS[k] === x.subject); if (s) used.add(s); });
+  const subs = (CONFIG.SUBJECTS || Object.keys(SUBJECTS)).filter((s) => !used.size || used.has(s));
+  subs.forEach((subj) => {
+    const keys = Object.keys(LESSONS).filter((k) => !LESSONS[k].base && lpSet(k) && lpSet(k).subject === subj).sort((a, b) => lessonOrd(a) - lessonOrd(b));
+    if (!keys.length) return;
+    const det = el('details', { style: 'margin:8px 0' }, el('summary', { style: 'cursor:pointer;font-weight:700;font-size:17px' }, `${SUBJECTS[subj]} (${keys.length} lessons)`));
+    keys.forEach((k) => {
+      const S = lpSet(k), types = (S.items || []).map(([t]) => t).filter((t) => TEMPLATES[t]);
+      const body = el('div', { style: 'display:none;margin:8px 0 4px' }), notesBtn = el('button', { class: 'btn secondary', type: 'button', style: 'margin:0;padding:4px 12px;font-size:14px' }, '📖 Notes & examples');
+      notesBtn.onclick = async () => { if (body.style.display !== 'none') { body.style.display = 'none'; return; } body.style.display = ''; body.innerHTML = ''; body.append(el('div', { class: 'small' }, 'Loading…'));
+        try { await lessonsReady(); } catch {} body.innerHTML = ''; body.append(stuNotesNode(k)); };
+      det.append(el('div', { style: 'padding:8px 0;border-bottom:1px solid var(--line)' },
+        el('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, el('strong', { style: 'flex:1;min-width:200px' }, S.title), notesBtn,
+          el('a', { class: 'btn secondary', href: stuLink('vocab', k), target: '_blank', rel: 'noopener', style: 'margin:0;padding:4px 12px;font-size:14px;text-decoration:none' }, '🔤 Vocabulary'),
+          types.length ? practiceBtn(types.slice(0, 12).map((t) => [t, 1]), 'Practice: ' + S.title, subj) : ''), body));
+    });
+    card.append(det);
+  });
+  return card;
+}
+function stuNotesNode(k) {
+  const L = LESSONS[k], W = Math.min(contentWidth(), 860), box = el('div', { class: 'helpbox notes' });
+  if (!L || L._stub || !L.steps) { box.append(el('div', { class: 'small' }, 'The notes for this lesson aren’t available.')); return box; }
+  const show = L.steps.flatMap((s) => s.show || []), ex = show.filter((x) => /^Example/.test(x.label) && x.fixed);
+  const notes = L.steps.filter((s) => (s.show || []).some((x) => /^Example/.test(x.label))).flatMap((s) => s.show).filter((x) => x.fixed && !/^(Example|Is it)/.test(x.label)); // the notes taught with the examples (not the bell ringer)
+  const fig = (f) => { if (!f || !f.figure) return null; try { const sz = f.figure.size || [400, 300], sc = Math.min(1, (W - 40) / sz[0]), cv = makeCanvas(Math.round(sz[0] * sc), Math.round(sz[1] * sc)); lpFigDraw(f.figure)(cv); return cv; } catch (e) { return null; } };
+  if (L.vocab && L.vocab.length) { box.append(el('div', { style: 'font-weight:700;margin:4px 0 2px' }, 'Vocabulary')); L.vocab.forEach(([t, d]) => box.append(el('div', { style: 'margin:2px 0' }, el('strong', {}, t + ': '), d))); }
+  notes.forEach((x) => { box.append(el('div', { style: 'font-weight:700;margin:10px 0 2px' }, x.fixed.topic || x.label), textCanvas(x.fixed.stem, W - 34)); const c = fig(x.fixed); if (c) box.append(c); });
+  if (ex.length) box.append(el('div', { style: 'font-weight:700;margin:12px 0 2px' }, 'Examples from class'));
+  ex.forEach((x) => {
+    const f = x.fixed, one = el('div', { class: 'helpex' }, el('div', { class: 'small', style: 'font-weight:700' }, `${x.label} · ${f.topic || ''}`), textCanvas(f.stem, W - 50)), sol = el('div', { style: 'display:none' });
+    const c = fig(f); if (c) one.append(c);
+    const a = f.choices ? `${LETTERS[f.answer]}. ${f.choices[f.answer]}` : f.display; if (a) sol.append(el('div', { class: 'small prevans' }, 'Answer: ', el('strong', { class: 'prevright' }, a))); if (f.solution) sol.append(solNode(f.solution));
+    const b = el('button', { class: 'btn secondary', type: 'button', style: 'margin:6px 0 0;padding:4px 12px;font-size:13px' }, 'Show how');
+    b.onclick = () => { const on = sol.style.display === 'none'; sol.style.display = on ? '' : 'none'; b.textContent = on ? 'Hide the solution' : 'Show how'; };
+    one.append(sol, b); box.append(one);
+  });
+  return box;
+}
+
 /* ---------- 📋 My assignments & grades (students) ----------
    A student signed in with Google sees their own assignments this school year: score (best try), every try, late or missing,
    started-but-not-turned-in, and posted-but-not-started with a link. Open it from the start screen, the results card,
@@ -37721,6 +37824,15 @@ async function myGradesScreen() {
     box.append(el('p', {}, g && /unknown action/i.test(g.error || '') ? 'This is brand new and your teacher’s Sheet is still updating to add it. Try again in a few minutes.' : 'Couldn’t load your grades just now. Check your internet and try again.'),
       el('button', { class: 'btn', onclick: myGradesScreen }, 'Try again'));
     return;
+  }
+  // tabs: Assignments (the card below) · My skills · Missed questions · Lesson library
+  {
+    const its = g.items || [], panels = {}, tabBar = el('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px' });
+    const tabs = [['a', '📋 Assignments'], ['s', '📈 My skills'], ['m', '🔁 Missed questions'], ['l', '📚 Lesson library']];
+    const show = (k) => { tabs.forEach(([t]) => { panels[t].style.display = t === k ? '' : 'none'; }); [...tabBar.children].forEach((b, j) => { const on = tabs[j][0] === k; b.style.background = on ? 'var(--accent,#692b31)' : '#fff'; b.style.color = on ? '#fff' : 'inherit'; }); };
+    tabs.forEach(([k, t]) => tabBar.append(el('button', { class: 'btn secondary', type: 'button', style: 'margin:0;padding:6px 14px', onclick: () => show(k) }, t)));
+    panels.a = box; panels.s = stuSkillsPanel(its); panels.m = stuMissedPanel(its); panels.l = stuLibraryPanel(its);
+    box.before(tabBar); box.after(panels.s, panels.m, panels.l); show('a');
   }
   const items = g.items || [], when = (t) => (t ? new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' }) : '');
   const pct = (x) => (x == null ? '' : Math.round(100 * x) + '%');
@@ -37764,8 +37876,8 @@ function render() {
         el('p', { style: 'margin:6px 0 0' }, `${nb === 1 ? 'This one is' : 'These are'} extra credit. A wrong or blank answer costs you nothing. Each one you get right adds `, el('strong', {}, `+${fmt(bp)}%`), ' to your percent.'))); }
     const box = el('div', { class: 'q' + (wm ? ' wm' : '') + (q.bonus ? ' bonus' : ''), id: 'q' + i });
     box.append(el('div', { class: 'qhead' }, el('span', { class: 'qnum' }, q.bonus ? el('span', { class: 'bonustag' }, '★ BONUS') : '', q.ap ? el('span', { class: 'aptag', title: 'Like the AP® Practice Problems in the textbook' }, 'AP®') : '', (() => { const ct = q.tpl && QUESTION_TYPES.find((x) => x.id === q.tpl); return ct && ct.calc ? el('span', { class: 'calctag' + (ct.calc === 'yes' ? ' yes' : ''), title: ct.calc === 'yes' ? 'A calculator is allowed on this question' : 'Do this question without a calculator' }, ct.calc === 'yes' ? '🖩 Calculator' : 'No calculator') : ''; })(), `Question ${state.mastery ? state.mastery.n + (state.mastery.res ? 0 : 1) : i + 1}`, ACC_ME.read && !state.teacher ? readAloudBtn(q) : ''), el('span', { class: 'qtopic' }, q.topic,
-      PREVIEW && !teacher && !submitted ? el('button', { class: 'btn secondary', type: 'button', title: 'Show another version of this question', style: 'margin:0 0 0 10px;padding:2px 10px;font-size:13px;vertical-align:middle', onclick: () => previewNewQ(i) }, '🔄 New version') : '',
-      PREVIEW && !teacher ? el('button', { class: 'btn secondary', type: 'button', title: 'Show this question large, for the TV', style: 'margin:0 0 0 6px;padding:2px 10px;font-size:13px;vertical-align:middle', onclick: () => previewTV(i) }, '📺 TV') : '')));
+      TPREVIEW && !teacher && !submitted ? el('button', { class: 'btn secondary', type: 'button', title: 'Show another version of this question', style: 'margin:0 0 0 10px;padding:2px 10px;font-size:13px;vertical-align:middle', onclick: () => previewNewQ(i) }, '🔄 New version') : '',
+      TPREVIEW && !teacher ? el('button', { class: 'btn secondary', type: 'button', title: 'Show this question large, for the TV', style: 'margin:0 0 0 6px;padding:2px 10px;font-size:13px;vertical-align:middle', onclick: () => previewTV(i) }, '📺 TV') : '')));
     if (q.bonus) { const bp = setting(state.setKey, 'bonusPct'); box.append(el('div', { class: 'bonusnote' }, `Extra credit: +${fmt(bp)}% added to your score if correct. Nothing is taken off if it’s wrong.`)); }
     const prev = !teacher && prevTry(i, W); if (prev) box.append(prev, el('div', { class: 'newver' }, `🔄 New numbers — version ${(state.tries[i] || 0) + 1} of this question. Try this one:`));
     if (!teacher && state.fresh && state.fresh[i]) { box.classList.add('regen'); delete state.fresh[i]; }
@@ -38947,7 +39059,7 @@ function previewNewQ(i, quiet) {
 }
 // Try it as a student: the version code, to compare with the Version a student's turned-in page (and the Results) shows
 function previewVersion() {
-  if (!PREVIEW || !state) return;
+  if (!TPREVIEW || !state) return;
   const v = state.teacher ? state.version : versionOf(state.seedStr, state.pvVer || SETS[state.setKey].picks);
   let tag = document.getElementById('pvvertag');
   if (!tag) { tag = el('span', { id: 'pvvertag' }); document.getElementById('subtitle').append(tag); }
@@ -38955,7 +39067,7 @@ function previewVersion() {
 }
 // Same questions for everyone: after the teacher swaps questions in Try it as a student, offer to make these THE questions
 function pickBar() {
-  if (!PREVIEW || !state || !setting(state.setKey, 'same') || !SETS[state.setKey].custom) return;
+  if (!TPREVIEW || !state || !setting(state.setKey, 'same') || !SETS[state.setKey].custom) return;
   const params = new URLSearchParams(location.search), pv = picksText(state.pvVer), was = params.get('pv') || '';
   let bar = document.getElementById('pickbar');
   if (pv === was) { if (bar) bar.remove(); return; }
@@ -39066,7 +39178,7 @@ async function submit() {
   const bp = setting(state.setKey, 'bonusPct'), nReg = state.qs.filter((q) => !q.bonus).length;
   const bonus = state.qs.reduce((a, q, i) => a + (q.bonus ? bp * pts[i] : 0), 0); // percentage points earned
   const score = state.qs.some(isBonus) ? Math.round(100 * (state.qs.reduce((a, q, i) => a + (q.bonus ? 0 : pts[i]), 0) + (bonus / 100) * (nReg || 1))) / 100 : pts.reduce((a, b) => a + b, 0);
-  state.submitted = { score, total: nReg || 1, at: Date.now(), saveStatus: 'wait', ...(state.qs.some(isBonus) ? { bonus } : {}) };
+  state.submitted = { score, total: nReg || 1, at: Date.now(), saveStatus: 'wait', ...(state.qs.some(isBonus) ? { bonus } : {}), pts: pts.map((x) => (x >= 1 ? 'c' : x > 0 ? 'p' : 'x')).join('') }; // pts: right/partly/missed per question, for the student's My skills and Missed questions
   saveState();
   state.meta.scores[state.attempt - 1] = score;
   store.set(state.base + ':meta', state.meta);
@@ -39235,11 +39347,11 @@ function refreshStatus() {
     el('button', { class: 'btn secondary', type: 'button', style: 'margin:6px 0 0;padding:6px 14px', onclick: () => send(state.qs.map((q, i) => scoreOf(q, state.answers[i])), true) }, 'Try again')); return; }
   s.textContent = st === 'ok' ? `Saved — ${CONFIG.TEACHER_NAME} has your score.`
     : st === 'retry' ? 'Still sending your score… (the connection was slow; trying again)'
-    : st === 'none' ? 'Score not sent (no gradebook connected).' : st === 'preview' ? 'Teacher preview: this score was not sent to your gradebook.' : 'Saving your score…';
+    : st === 'none' ? 'Score not sent (no gradebook connected).' : st === 'preview' ? (REVIEW ? 'Practice only: this score isn’t graded or sent to your teacher.' : 'Teacher preview: this score was not sent to your gradebook.') : 'Saving your score…';
   if (st === 'none' || st === 'preview') s.className = 'status wait';
 }
 function resultsCard() {
-  const card0 = resultsCard0(); if (signinPass() && !PREVIEW) card0.append(el('p', { style: 'margin:12px 0 0' }, el('a', { href: '#', style: 'color:var(--accent);font-weight:600', onclick: (e) => { e.preventDefault(); myGradesScreen(); } }, '📋 See all my assignments and grades')));
+  const card0 = resultsCard0(); if (signinPass() && (!PREVIEW || REVIEW)) card0.append(el('p', { style: 'margin:12px 0 0' }, el('a', { href: '#', style: 'color:var(--accent);font-weight:600', onclick: (e) => { e.preventDefault(); myGradesScreen(); } }, '📋 See all my assignments and grades')));
   return card0;
 }
 function resultsCard0() {
@@ -39627,7 +39739,7 @@ async function liveScreen() {
     };
     const order = (p) => (!p.r ? 3 : p.r.submitted ? 2 : info(p.r).help ? 0 : 1);
     people.sort((a, b) => order(a) - order(b) || lastFirst(a.name).localeCompare(lastFirst(b.name)));
-    const col = { c: '#2e7d32', t: '#e0a800', x: '#c0392b', a: '#9ca3af', '': '#fff' };
+    const col = { c: '#2e7d32', p: '#7cb342', t: '#e0a800', x: '#c0392b', a: '#9ca3af', '': '#fff' };
     const sq = (c, i) => el('span', { title: `Question ${i + 1}`, style: `display:inline-block;width:16px;height:16px;margin:1px;border-radius:3px;border:1px solid ${c ? col[c] : '#cfcfcf'};background:${col[c]}` });
     const n = { help: 0, working: 0, idle: 0, done: 0, none: 0 };
     const tb = el('table', { style: 'width:100%;border-collapse:collapse;font-size:14px' },
@@ -43758,6 +43870,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-11', text: 'Students’ My assignments & grades page has three new tabs. 📈 My skills: every kind of question they’ve done, marked Strong, Getting there, or Needs work. 🔁 Missed questions: the kinds they missed, by section, each with Try another. 📚 Lesson library: every lesson’s notes and class examples (with Show how), vocabulary flashcards, and practice. All practice opens an ungraded copy with new numbers, Check with 3 tries, hints, worked examples, and videos; nothing is sent to you. Skills and missed questions fill in from assignments turned in from now on.' },
   { date: '2026-12-10', subjects: ['precalc'], text: 'Worked examples and solutions: “cos π/4” is now drawn as cos of π/4 (the fraction is the angle), not as cos π over 4. This fixes the half-angle examples, where 1 − cos(π/4) showed as 1 − (cos π)/4, and the tangent line there is now one fraction.' },
   { date: '2026-12-10', subjects: ['geometry'], text: 'Angle figures with expressions (2.6 vertical angles and linear pairs, 3.2–3.3 parallel lines with algebra): each expression or measure now has its own blue arc and sits right inside its angle, with a thin line to the arc when the angle is narrow. Angles with different measures get one arc and two arcs.' },
   { date: '2026-12-10', subjects: ['geometry'], text: 'Chapter 3 parallel-lines figures: the given angle measure now has an arc showing exactly which angle it is, and the numbered angles sit snugly inside their own angle (farther out in narrow angles), so it’s clear which angle ∠1 and ∠2 mean.' },
@@ -43946,6 +44059,7 @@ function helpScreen(open) {
         [B('Add a new student'), ': type their school email and pick the period. It can add them to the Classroom class too.'],
         [B('Move a student to another period'), ': pick the student and the new period. Their old scores stay with them.'],
         ['Nicknames: if a student types a different name than Classroom has (Mike for Michael), add it so their scores still match.'],
+        [B('📈 My skills, 🔁 Missed questions, 📚 Lesson library'), ': tabs on the students’ grades page. Practice from them is ungraded (nothing is sent to you) and uses new numbers, hints, worked examples, and videos.'],
         [B('📋 Students’ own grades'), ': a student signed in with Google can open “See all my assignments and grades” (on the start screen and after turning in) to see their scores (no overall average), missing and late work, and what’s left to do. Post the page in Classroom with ?grades=1 at the end of your practice page address. Students who picked their name instead of signing in are asked to sign in first. Late-day accommodations are counted but never shown.'],
         [B('Change your dashboard password'), ' in ', B('🔑 Settings'), ' at the bottom of this tab. Other computers will ask for the new one.'],
         [B('🤖 AI mistake help'), ': in ', B('🔑 Settings'), ' at the bottom, paste your Anthropic API key (from platform.claude.com, Get API key) under AI key, then check ', B('Turn on mistake help'), ', pick the helps per student per day, and set the monthly budget. It shows what’s been spent this month; when the budget is used up, the button stops until next month. Turn it on or off for each assignment with the AI mistake help box under Homework help.'],
