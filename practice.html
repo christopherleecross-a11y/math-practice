@@ -24669,8 +24669,20 @@ function g10Draw(cv, F) {
     const a1 = Math.atan2(u1[1], u1[0]); let d = Math.atan2(u2[1], u2[0]) - a1; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
     if (A.big) d = d > 0 ? d - 2 * Math.PI : d + 2 * Math.PI; // the reflex side (around the outside)
     const rr = A.r || 20;
-    if (A.mark !== false) { ctx.strokeStyle = A.red ? G10RED : '#7a7a7a'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(v[0], v[1], rr, a1, a1 + d, d < 0); ctx.stroke(); }
-    const mid = a1 + d / 2; if (A.lab) labels.push({ x: v[0] + Math.cos(mid) * (rr + (A.far || 15)), y: v[1] + Math.sin(mid) * (rr + (A.far || 15)), t: A.lab, color: A.red ? G10RED : G10BLUE, font: A.red ? 'bold 16px Times, serif' : '15px Times, serif' });
+    const arcCol = A.red ? G10RED : A.fit ? G10BLUE : '#7a7a7a';
+    if (A.mark !== false) { ctx.strokeStyle = arcCol; ctx.lineWidth = 1.5; for (let k = 0; k < (A.n || 1); k++) { ctx.beginPath(); ctx.arc(v[0], v[1], rr + 4.5 * k, a1, a1 + d, d < 0); ctx.stroke(); } }
+    const mid = a1 + d / 2, font = A.red ? 'bold 16px Times, serif' : '15px Times, serif';
+    let dist = rr + (A.far || 15);
+    if (A.fit && A.lab) { // the nearest spot along the middle of the angle where the whole label fits between its two sides
+      ctx.font = font; const hw = ctx.measureText(A.lab).width / 2 + 3, hh = 10, sinH = Math.max(0.12, Math.abs(Math.sin(d / 2)));
+      const need = Math.max(...[u1, u2].map((u) => (hw * Math.abs(u[1]) + hh * Math.abs(u[0]) + 2) / sinH));
+      dist = Math.max(rr + 4.5 * ((A.n || 1) - 1) + hh + 4, need);
+      if (dist > rr + 34) { // far out: a thin line from the arc to the label shows which angle it names
+        const e = dist - Math.max(hw * Math.abs(Math.cos(mid)), hh * Math.abs(Math.sin(mid))) - 2, s0 = rr + 4.5 * ((A.n || 1) - 1) + 2;
+        ctx.save(); ctx.strokeStyle = arcCol; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(v[0] + Math.cos(mid) * s0, v[1] + Math.sin(mid) * s0); ctx.lineTo(v[0] + Math.cos(mid) * e, v[1] + Math.sin(mid) * e); ctx.stroke(); ctx.restore();
+      }
+    }
+    if (A.lab) labels.push({ x: v[0] + Math.cos(mid) * dist, y: v[1] + Math.sin(mid) * dist, t: A.lab, color: A.red ? G10RED : G10BLUE, font });
   });
   // dots and point names
   ctx.fillStyle = G10INK;
@@ -26198,7 +26210,8 @@ TEMPLATES.g25Error = (r) => {
 // two lines crossing: ∠1 between rays d0 and d1, then ∠2, ∠3, ∠4 counterclockwise
 const g26X = (a, rot, labs) => { const dirs = [rot, rot + a, rot + 180, rot + 180 + a], pts = { _o: [0, 0], ...Object.fromEntries(dirs.map((d, i) => [`_${i}`, g10P(d, 1.25)])) };
   return g10Fig({ pts, noDot: ['_o', '_0', '_1', '_2', '_3'], lines: [['_0', '_2', 0.08, 0.08], ['_1', '_3', 0.08, 0.08]],
-    angs: [0, 1, 2, 3].map((i) => ({ v: '_o', p: `_${i}`, q: `_${(i + 1) % 4}`, lab: labs[i], red: labs[i].length < 3, mark: false, r: labs[i].length < 3 ? 18 : 34, far: labs[i].length < 3 ? 15 : 40 })), margin: 24 }); };
+    angs: [0, 1, 2, 3].map((i) => (labs[i].length < 3 ? { v: '_o', p: `_${i}`, q: `_${(i + 1) % 4}`, lab: labs[i], red: true, mark: false, r: 18, far: 15 }
+      : labs[i] ? { v: '_o', p: `_${i}`, q: `_${(i + 1) % 4}`, lab: labs[i], mark: true, fit: true, r: 16, n: i % 2 ? 2 : 1 } : { v: '_o', p: `_${i}`, q: `_${(i + 1) % 4}`, mark: false })), margin: 24 }); }; // expressions: an arc each (one arc and two arcs: adjacent angles differ, vertical angles match)
 TEMPLATES.g26Find = (r) => {
   let a = ri(r, 25, 85) + (r() < 0.5 ? 0 : 60); if (a === 90) a = 96;
   const g = ri(r, 1, 4), m = [a, 180 - a, a, 180 - a], given = m[g - 1], others = [1, 2, 3, 4].filter((k) => k !== g);
@@ -26294,7 +26307,7 @@ TEMPLATES.g26Error = (r) => {
 // top intersection 1 (upper left), 2 (upper right), 3 (lower left), 4 (lower right); bottom intersection 5, 6, 7, 8 the same way.
 // phi = the angle (degrees) of the transversal's upward direction, so angles 2, 3, 6, 7 measure phi and 1, 4, 5, 8 measure 180 − phi.
 const g3Meas = (i, phi) => ([1, 2].includes(i % 4) ? phi : 180 - phi);
-function g3TFig({ phi, labs = [], marks = [], arrows = true, names = null, bend = 0 }) {
+function g3TFig({ phi, labs = [], marks = [], arrows = true, names = null, bend = 0, arcs = [] }) {
   const T1 = [0, 1.5], dn = g10P(phi + 180, 1.5 / Math.sin((phi * Math.PI) / 180)), T2 = [T1[0] + dn[0], 0];
   const lo = Math.min(T1[0], T2[0]) - 1.7, hi = Math.max(T1[0], T2[0]) + 1.7;
   const b2 = (x) => (x - T2[0]) * Math.tan((bend * Math.PI) / 180); // the bottom line tilts when the lines are not parallel
@@ -26304,10 +26317,11 @@ function g3TFig({ phi, labs = [], marks = [], arrows = true, names = null, bend 
   rays.forEach(([p, q, v], i) => {
     const lab = labs[i] || '', num = /^\d{1,2}$/.test(lab);
     // a given measure gets an arc so it's clear which angle it is (and sits just outside the arc); numbered angles sit right in the corner of their angle
-    // narrow angles push the label farther out along the middle of the angle so it never touches either side
+    // a numbered angle sits right in its corner (farther out when the angle is narrow); a measure or expression gets an arc
+    // (two arcs when the figure has another angle of a different measure) and sits just inside the angle, with a thin line to the arc if it has to sit far out
     const u1 = VEC.sub(pts[p], pts[v]), u2 = VEC.sub(pts[q], pts[v]), ang = Math.acos(Math.max(-1, Math.min(1, (u1[0] * u2[0] + u1[1] * u2[1]) / Math.hypot(...u1) / Math.hypot(...u2))));
-    const half = Math.sin(ang / 2), need = (num ? 11 : 6 + 4.2 * lab.length) / Math.max(0.2, half); // label half-size ÷ sin(half the angle)
-    if (lab) angs.push({ v, p, q, lab, red: num, mark: !num, r: num ? 12 : 18, far: Math.max(num ? 9 : 14, need - (num ? 12 : 18)) });
+    if (lab && num) angs.push({ v, p, q, lab, red: true, mark: false, r: 12, far: Math.max(9, 11 / Math.max(0.2, Math.sin(ang / 2)) - 12) });
+    else if (lab) angs.push({ v, p, q, lab, red: false, mark: true, fit: true, n: arcs[i] || 1, r: 16 });
     else if (marks.includes(i)) angs.push({ v, p, q, r: 20, red: true });
   });
   const txt = [];
@@ -26411,7 +26425,7 @@ function g3XQ(r, converse) {
     const rel = { vert: 'vertical angles', lin: 'a linear pair', corr: 'corresponding angles', altInt: 'alternate interior angles', altExt: 'alternate exterior angles', consInt: 'consecutive interior angles' }[k];
     const why = converse ? `The angles are ${rel}. For m ∥ n, they must be ${k === 'consInt' ? 'supplementary' : 'congruent'} (${G3CONV[k]}).` : `The angles are ${rel}, so they are ${k === 'lin' || k === 'consInt' ? 'supplementary' : 'congruent'} (${G3THM[k]}).`;
     return { topic: converse ? 'Making lines parallel' : 'Parallel lines with algebra', stem: converse ? 'Find the value of x that makes m ∥ n. Explain your reasoning.' : 'Find the value of x. Show your steps.', ...ch, fr: g10Num('x =', x),
-      draw: g3TFig({ phi, labs, arrows: !converse, names: converse ? ['m', 'n'] : null }), size: [420, 280], solution: `${why}\n${eq}\nx = ${x}` };
+      draw: g3TFig({ phi, labs, arrows: !converse, names: converse ? ['m', 'n'] : null, arcs: (() => { const a = []; a[i] = 1; a[j] = vi === vj ? 1 : 2; return a; })() }), size: [420, 280], solution: `${why}\n${eq}\nx = ${x}` };
   }
 }
 TEMPLATES.g32X = (r) => g3XQ(r, false);
@@ -43742,6 +43756,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-10', subjects: ['geometry'], text: 'Angle figures with expressions (2.6 vertical angles and linear pairs, 3.2–3.3 parallel lines with algebra): each expression or measure now has its own blue arc and sits right inside its angle, with a thin line to the arc when the angle is narrow. Angles with different measures get one arc and two arcs.' },
   { date: '2026-12-10', subjects: ['geometry'], text: 'Chapter 3 parallel-lines figures: the given angle measure now has an arc showing exactly which angle it is, and the numbered angles sit snugly inside their own angle (farther out in narrow angles), so it’s clear which angle ∠1 and ∠2 mean.' },
   { date: '2026-12-10', subjects: ['precalc'], text: 'Piecewise functions in Pre-Calculus questions (P.5 evaluating and tables, P.6 increasing and decreasing) are now written the usual way, with a brace and the pieces stacked, instead of on one line with semicolons.' },
   { date: '2026-12-10', text: 'Fill Sylogist now matches students whose name is spelled differently in Sylogist: it uses the nicknames on your Classes & roster page, and if a first name is just one letter off (Andrew / Andrez) it fills the score but outlines it in orange and lists it so you can check it. No need to re-drag the bookmark.' },
