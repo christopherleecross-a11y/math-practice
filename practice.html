@@ -9571,7 +9571,7 @@ function piFrac(num, den) {
 const IOS_DEVICE = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 function makeCanvas(w, h, minDpr = 2) {
   const cv = document.createElement('canvas');
-  const dpr = IOS_DEVICE ? 2 : Math.max(window.devicePixelRatio || 1, minDpr);
+  const dpr = IOS_DEVICE ? 2 : /\bCrOS\b/.test(navigator.userAgent) && (window.devicePixelRatio || 1) < 1.5 ? 1.5 : Math.max(window.devicePixelRatio || 1, minDpr); // Chromebooks: less memory per drawing (a 54-question review used 100+ MB)
   cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
   cv.style.width = '100%'; cv.style.maxWidth = w + 'px'; cv.style.height = 'auto';
   const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr);
@@ -37860,16 +37860,10 @@ async function myGradesScreen() {
   box.append(el('div', { style: 'overflow-x:auto' }, tb));
 }
 
-function render() {
-  app.innerHTML = '';
-  const { qs, answers, submitted, teacher } = state;
-  const wm = !teacher && CONFIG.WATERMARK !== false;
-  if (wm) app.style.setProperty('--wm', watermarkCss()); else app.style.removeProperty('--wm');
-  const W = contentWidth();
-  if (submitted) { app.append(resultsCard()); if (SETS[state.setKey] && SETS[state.setKey].act) app.append(actResults()); if (state.mastery) return; }
-  if (state.mastery) app.append(masteryCard());
-  if (teacher) app.append(el('div', { class: 'card' }, el('strong', {}, 'Answer key'), el('p', { class: 'small' }, `Version ${state.version}. This is exactly what this student sees.`)));
-  qs.forEach((q, i) => {
+// one question's card (plus the ★ Bonus intro before the first bonus question), built on its own so a click redraws just that question
+function qNodes(q, i, W = contentWidth(), wm = !state.teacher && CONFIG.WATERMARK !== false) {
+  const app = document.createDocumentFragment(), { qs, answers, submitted, teacher } = state;
+  ((q, i) => {
     const locked = !!state.status[i];
     if (q.bonus && !(i && qs[i - 1].bonus)) { const bp = setting(state.setKey, 'bonusPct'), nb = qs.filter(isBonus).length;
       app.append(el('div', { class: 'card bonusintro' }, el('div', { style: 'font-size:20px;font-weight:800;color:#8a6d0f' }, `★ Bonus question${nb === 1 ? '' : 's'}`),
@@ -37911,7 +37905,28 @@ function render() {
     if (showSol) box.append(solNode(q.solution));
     box.append(moreBox(q, i)); box.append(reportLink(q, i));
     app.append(box);
-  });
+  })(q, i);
+  return app;
+}
+
+function render() {
+  app.innerHTML = '';
+  const { qs, answers, submitted, teacher } = state;
+  const wm = !teacher && CONFIG.WATERMARK !== false;
+  if (wm) app.style.setProperty('--wm', watermarkCss()); else app.style.removeProperty('--wm');
+  const W = contentWidth();
+  if (submitted) { app.append(resultsCard()); if (SETS[state.setKey] && SETS[state.setKey].act) app.append(actResults()); if (state.mastery) return; }
+  if (state.mastery) app.append(masteryCard());
+  if (teacher) app.append(el('div', { class: 'card' }, el('strong', {}, 'Answer key'), el('p', { class: 'small' }, `Version ${state.version}. This is exactly what this student sees.`)));
+  // long assignments: the first questions right away, the rest a few at a time so the page is usable at once on a slow Chromebook
+  const RENDER_ID = (render._id = (render._id || 0) + 1), first = qs.length > 16 ? 10 : qs.length;
+  qs.slice(0, first).forEach((q, i) => app.append(qNodes(q, i, W, wm)));
+  if (first < qs.length) {
+    const slots = qs.slice(first).map((q, k) => { const ph = el('div', { class: 'qslot', style: 'min-height:420px' }); app.append(ph); return ph; });
+    let n = first;
+    const step = () => { if (render._id !== RENDER_ID || !state) return; const stop = Math.min(qs.length, n + 4); for (; n < stop; n++) slots[n - first].replaceWith(qNodes(qs[n], n, W, wm)); if (n < qs.length) setTimeout(step, 30); };
+    setTimeout(step, 30);
+  }
   if (!submitted && !teacher) {
     const err = el('span', { class: 'err', id: 'submitErr' });
     app.append(el('div', { class: 'bar' }, el('span', {}, el('strong', { id: 'doneCount' }, doneText()), ' ', err, el('span', { id: 'cloudStatus', class: 'small', style: 'margin-left:10px;opacity:.75' }, cloudStatus)),
@@ -39116,14 +39131,18 @@ function doneText() {
   return `${reg.filter(Boolean).length} of ${reg.length} answered` + (bon.length ? ` · ★ ${bon.filter(Boolean).length} of ${bon.length} bonus` : '');
 }
 function rerenderAt(i) {
-  const y = window.scrollY; render(); window.scrollTo(0, y);
+  // just this question's card (a full redraw of a long assignment froze Chromebooks for seconds on every click)
+  const old = document.getElementById('q' + i), f = old && state && !state.mastery && state.qs[i] ? qNodes(state.qs[i], i) : null, nb = f && f.querySelector('#q' + i);
+  if (!nb) { const y = window.scrollY; render(); window.scrollTo(0, y); return; }
+  old.replaceWith(nb);
+  const d = document.getElementById('doneCount'); if (d) d.textContent = doneText();
 }
 
 function choose(i, j) {
   state.answers[i] = j;
   const saved = store.get(state.key) || {};
   store.set(state.key, { ...saved, answers: state.answers });
-  const y = window.scrollY; render(); window.scrollTo(0, y);
+  rerenderAt(i);
 }
 
 let confirmArmed = false;
@@ -43870,6 +43889,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-11', text: 'Long assignments (like a 50+ question semester review) are much faster on Chromebooks: the first questions show right away while the rest load in, clicking an answer or Check redraws only that question instead of the whole page, and drawings use less memory on Chromebooks.' },
   { date: '2026-12-11', text: 'Students’ My assignments & grades page has three new tabs. 📈 My skills: every kind of question they’ve done, marked Strong, Getting there, or Needs work. 🔁 Missed questions: the kinds they missed, by section, each with Try another. 📚 Lesson library: every lesson’s notes and class examples (with Show how), vocabulary flashcards, and practice. All practice opens an ungraded copy with new numbers, Check with 3 tries, hints, worked examples, and videos; nothing is sent to you. Skills and missed questions fill in from assignments turned in from now on.' },
   { date: '2026-12-10', subjects: ['precalc'], text: 'Worked examples and solutions: “cos π/4” is now drawn as cos of π/4 (the fraction is the angle), not as cos π over 4. This fixes the half-angle examples, where 1 − cos(π/4) showed as 1 − (cos π)/4, and the tangent line there is now one fraction.' },
   { date: '2026-12-10', subjects: ['geometry'], text: 'Angle figures with expressions (2.6 vertical angles and linear pairs, 3.2–3.3 parallel lines with algebra): each expression or measure now has its own blue arc and sits right inside its angle, with a thin line to the arc when the angle is narrow. Angles with different measures get one arc and two arcs.' },
