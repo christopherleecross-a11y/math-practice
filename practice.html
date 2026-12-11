@@ -14190,7 +14190,7 @@ TEMPLATES.g73FindX = (r) => {
     const E = kind === 'angles' ? g6Eq(r, 2, 14, 40) : g6Eq(r, 2, 9, 3); if (!E || (kind === 'angles' && (E.val > 150 || E.val === 90))) continue;
     let polys, why, texts;
     if (kind === 'sides') { polys = [{ pts: P, names: N, slab: [E.L, '', E.R, ''], par: [1, 0, 1, 0] }]; why = `The marked sides are parallel. If they are also congruent, it is a parallelogram (Opposite Sides Parallel and Congruent Theorem):\n${E.L} = ${E.R}  →  x = ${E.x}`; }
-    else if (kind === 'angles') { polys = [{ pts: P, names: N, alab: [g7ang(E.L), `${180 - E.val}°`, g7ang(E.R), `${180 - E.val}°`] }]; why = `Opposite angles must be congruent (Parallelogram Opposite Angles Converse):\n${E.L} = ${E.R}  →  x = ${E.x}`; }
+    else if (kind === 'angles') { polys = [{ pts: P, names: N, alab: [g7ang(E.L), `${180 - E.val}°`, g7ang(E.R), `${180 - E.val}°`], aarc: [1, 2, 1, 2] }]; /* the opposite angles that must match share one arc; the other pair two */ why = `Opposite angles must be congruent (Parallelogram Opposite Angles Converse):\n${E.L} = ${E.R}  →  x = ${E.x}`; }
     else { const O = g7center2(P); polys = [{ pts: P, names: N }, { pts: [P[0], P[2]] }, { pts: [P[1], P[3]] }]; texts = [g7halfLab(P[1], O, P[2], E.L), g7halfLab(P[3], O, P[0], E.R)]; why = `The diagonals must bisect each other (Parallelogram Diagonals Converse):\n${E.L} = ${E.R}  →  x = ${E.x}`; }
     return { topic: 'Making a parallelogram', stem: 'Find the value of x that makes the quadrilateral a parallelogram.', ...g6Choices(r, E.x), fr: FR.num('x =', E.x), draw: g7Fig(polys, { texts }), size: [420, 280], solution: why };
   }
@@ -37867,11 +37867,11 @@ async function myGradesScreen() {
 function printStudyGuide() {
   if (!state || !state.qs) return;
   const W = 640, esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-  const img = (cv, w) => `<img src="${cv.toDataURL('image/png')}" style="width:${Math.min(w || cv._w || W, W)}px;max-width:100%;display:block">`;
+  const img = (cv, w) => { const ww = Math.min(w || cv._w || W, W); return `<img src="${cv.toDataURL('image/png')}" data-w="${ww}" style="width:${ww}px;max-width:100%;display:block">`; };
   const nodeHtml = (node) => { // a DOM node with canvases → html with images
     const c = node.cloneNode(true), src = [...node.querySelectorAll('canvas')], dst = [...c.querySelectorAll('canvas')];
     if (node.tagName === 'CANVAS') return img(node);
-    dst.forEach((d, k) => { const im = document.createElement('img'); im.src = src[k].toDataURL('image/png'); im.style.cssText = `width:${Math.min(src[k]._w || 600, W)}px;max-width:100%;display:block`; d.replaceWith(im); });
+    dst.forEach((d, k) => { const im = document.createElement('img'); im.src = src[k].toDataURL('image/png'); const ww = Math.min(src[k]._w || 600, W); im.dataset.w = ww; im.style.cssText = `width:${ww}px;max-width:100%;display:block`; d.replaceWith(im); });
     return c.outerHTML;
   };
   const title = document.getElementById('title').textContent || 'Study guide';
@@ -37896,9 +37896,22 @@ function printStudyGuide() {
     .ans{display:flex;gap:8px;align-items:center;margin:8px 0 0;font-family:Arial,sans-serif} .ans b{color:#2e7d32}
     .sol{margin:6px 0 0;padding:6px 10px;background:#f6f6f2;border-left:3px solid #2e7d32;white-space:pre-wrap;font-family:Arial,sans-serif;font-size:14px} .sol b{display:block;font-size:12px;color:#555;margin-bottom:2px}
     .sol .sol{border:0;padding:0;margin:0;background:none} .bar{font:14px Arial,sans-serif;margin:0 0 14px} button{font:600 14px Arial,sans-serif;padding:6px 14px}
-    @media print{.bar{display:none} body{margin:0}}
-  </style></head><body><div class="bar"><button onclick="print()">🖨 Print</button> <span style="color:#555">or Save as PDF from the print window to upload it to Google Drive or Classroom.</span></div>
-  <h1>${esc(title)}</h1><div class="sub">Study guide with answers and worked solutions · ${state.qs.length} questions</div>${qs}</body></html>`);
+    #all.two{column-count:2;column-gap:22px} #all.two .q{display:inline-block;width:100%} body.wide{max-width:1000px}
+    @media print{.bar{display:none} body{margin:0;max-width:none}}
+  </style></head><body><div class="bar"><button onclick="print()">🖨 Print</button>
+  <label style="margin-left:12px">Size <select id="sz" onchange="fit()"><option value="1">Regular</option><option value="0.8">Smaller</option><option value="0.65" selected>Smallest (saves the most paper)</option></select></label>
+  <label style="margin-left:12px"><input type="checkbox" id="two" onchange="fit()" checked> 2 columns</label>
+  <div style="color:#555;margin-top:4px">Print, or choose Save as PDF in the print window to post it in Google Drive or Classroom.</div></div>
+  <h1>${esc(title)}</h1><div class="sub">Study guide with answers and worked solutions · ${state.qs.length} questions</div><div id="all">${qs}</div>
+  <script>
+  function fit(){ var f=+document.getElementById('sz').value, two=document.getElementById('two').checked, all=document.getElementById('all');
+    all.classList.toggle('two', two); document.body.classList.toggle('wide', two);
+    var cap = two ? 470 : 680; // a column is about half a page wide
+    [].forEach.call(document.querySelectorAll('#all img'), function(im){ var w=+im.dataset.w||400; im.style.width=Math.min(w*f, cap)+'px'; });
+    all.style.fontSize = (15*f)+'px'; [].forEach.call(document.querySelectorAll('#all .n,#all .ans,#all .sol'), function(e){ e.style.fontSize=(14*f)+'px'; });
+  }
+  fit();
+  <\/script></body></html>`);
   w.document.close();
 }
 
@@ -43931,6 +43944,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-11', subjects: ['geometry'], text: 'Study guide with solutions now prints small and in 2 columns by default (about half the paper; a 10-question test went from 7 pages to 3). Use the Size menu and 2 columns box at the top to change it. Also, in the 7.3 “find x that makes it a parallelogram” angle figures, the two opposite angles that must match now share the same arc mark.' },
   { date: '2026-12-11', text: 'New 🖨 Study guide with solutions button (at the top of Try it as a student, and on answer keys): every question with its figure, choices, the answer, and the worked solution, on one printable page. With Same questions for everyone it’s exactly what the class gets, so you can hand it out for review. Print it, or Save as PDF to post in Classroom.' },
   { date: '2026-12-11', text: 'Long assignments (like a 50+ question semester review) are much faster on Chromebooks: the first questions show right away while the rest load in, clicking an answer or Check redraws only that question instead of the whole page, and drawings use less memory on Chromebooks.' },
   { date: '2026-12-11', text: 'Students’ My assignments & grades page has three new tabs. 📈 My skills: every kind of question they’ve done, marked Strong, Getting there, or Needs work. 🔁 Missed questions: the kinds they missed, by section, each with Try another. 📚 Lesson library: every lesson’s notes and class examples (with Show how), vocabulary flashcards, and practice. All practice opens an ungraded copy with new numbers, Check with 3 tries, hints, worked examples, and videos; nothing is sent to you. Skills and missed questions fill in from assignments turned in from now on.' },
