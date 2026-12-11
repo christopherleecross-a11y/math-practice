@@ -7966,7 +7966,7 @@ TEMPLATES.trigHalfExact = (r) => {
       fr: multiExactFR([`sin ${ang} =`, `cos ${ang} =`, `tan ${ang} =`], vals),
       _check: { th, vals },
       solution: `${ang} = (1/2)(${half}), and cos ${half} = ${specialExact(cA).text}, sin ${half} = ${specialExact(sA).text}. ${ang} is in Quadrant ${Q}.\n` +
-        `sin ${ang} = ±√((1 − cos ${half})/2) = ${sinE.text}\ncos ${ang} = ±√((1 + cos ${half})/2) = ${cosE.text}\ntan ${ang} = (1 − cos ${half})/sin ${half} = ${tanE.text}`,
+        `sin ${ang} = ±√((1 − cos ${half})/2) = ${sinE.text}\ncos ${ang} = ±√((1 + cos ${half})/2) = ${cosE.text}\ntan ${ang} = (1 − cos ${half})/(sin ${half}) = ${tanE.text}`,
     };
   }
 };
@@ -9650,7 +9650,9 @@ function mParse(src) {
     if (t.t === 'int') { k++; return { k: 'int', lo: t.lo, hi: t.hi }; }
     if (t.t === 'sum') { k++; return { k: 'sum', lo: t.lo, hi: t.hi }; }
     if (t.t === '(') { k++; const e = expr(); if (!is(')') || (toks[k].br || false) !== (t.br || false)) fail(); const sup = toks[k].s; k++; return { k: 'par', c: e, sup, br: t.br }; }
-    if (t.t === 'fn') { k++; let a = prim(); if (a.k === 't') while (k < toks.length && toks[k].t === 'a' && !toks[k].dif && !/^_/.test(toks[k].s) && !/[⁰¹²³⁴⁵⁶⁷⁸⁹°]$/.test(a.s)) { a = { k: 't', s: a.s + toks[k].s }; k++; } return { k: 'row', fn: true, c: [{ k: 't', s: t.s }, { k: 'sp' }, a] }; } // "sin 2u": the argument is 2u
+    if (t.t === 'fn') { k++; let a = prim(); if (a.k === 't') while (k < toks.length && toks[k].t === 'a' && !toks[k].dif && !/^_/.test(toks[k].s) && !/[⁰¹²³⁴⁵⁶⁷⁸⁹°]$/.test(a.s)) { a = { k: 't', s: a.s + toks[k].s }; k++; }
+      if (a.k === 't' && !/°$/.test(a.s) && is('/') && toks[k + 1] && toks[k + 1].t === 'a' && /^\d/.test(toks[k + 1].s)) { k++; a = { k: 'frac', n: a, d: post() }; } // "cos π/4" is cos(π/4), not (cos π)/4
+      return { k: 'row', fn: true, c: [{ k: 't', s: t.s }, { k: 'sp' }, a] }; } // "sin 2u": the argument is 2u
     if (t.t === '√') { k++; const a = prim(); return { k: 'sqrt', c: mStrip(a) }; } // the bar covers the whole radicand
     fail();
   }
@@ -43756,6 +43758,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-10', subjects: ['precalc'], text: 'Worked examples and solutions: “cos π/4” is now drawn as cos of π/4 (the fraction is the angle), not as cos π over 4. This fixes the half-angle examples, where 1 − cos(π/4) showed as 1 − (cos π)/4, and the tangent line there is now one fraction.' },
   { date: '2026-12-10', subjects: ['geometry'], text: 'Angle figures with expressions (2.6 vertical angles and linear pairs, 3.2–3.3 parallel lines with algebra): each expression or measure now has its own blue arc and sits right inside its angle, with a thin line to the arc when the angle is narrow. Angles with different measures get one arc and two arcs.' },
   { date: '2026-12-10', subjects: ['geometry'], text: 'Chapter 3 parallel-lines figures: the given angle measure now has an arc showing exactly which angle it is, and the numbered angles sit snugly inside their own angle (farther out in narrow angles), so it’s clear which angle ∠1 and ∠2 mean.' },
   { date: '2026-12-10', subjects: ['precalc'], text: 'Piecewise functions in Pre-Calculus questions (P.5 evaluating and tables, P.6 increasing and decreasing) are now written the usual way, with a brace and the pieces stacked, instead of on one line with semicolons.' },
