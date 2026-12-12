@@ -37398,6 +37398,7 @@ function startScreen0(teacher = false) {
     el('strong', {}, 'Teacher preview. '), 'You’re trying this as a student. Nothing is saved to your gradebook, and Google sign-in is skipped.',
     SETS[setKey] && SETS[setKey].custom && setting(setKey, 'same') ? el('div', { style: 'margin-top:6px' }, el('strong', {}, 'Same questions for everyone is on: '), 'click 🔄 New version on any question until it’s exactly what you want, then click ✓ Use these questions. That makes them the questions every student gets.') : ''));
   if (pass) { // signed in with Google
+    try { localStorage.removeItem(TK('signin:noauto')); } catch {}
     const err0 = el('div', { class: 'err' });
     const pSel = pass.ps.length > 1 ? el('select', { id: 'period' }, el('option', { value: '' }, 'Which class is this for?'), ...pass.ps.map((p) => el('option', { value: p }, p + ' period'))) : null;
     card.append(el('div', { style: 'display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 14px;border-radius:10px;background:var(--accent-soft)' },
@@ -37416,10 +37417,16 @@ function startScreen0(teacher = false) {
   }
   // students arrive from Google Classroom already signed in to their school account, so sign them in automatically
   // (once per tab; if it doesn't work, the button and the name list below are still here)
-  if (!teacher && CONFIG.SIGNIN_URL && ON_CHROMEBOOK && !params.has('teacher') && !signinBroken && !PREVIEW) {
+  // A home Chromebook (or one signed in to a personal Google account) gets Google's "unable to open the file" page instead: after one
+  // try that comes back without signing in, this device stops trying on its own and shows the name list (the button still works).
+  let noAuto = false; try { noAuto = localStorage.getItem(TK('signin:noauto')) === '1'; } catch {}
+  if (!teacher && CONFIG.SIGNIN_URL && ON_CHROMEBOOK && !noAuto && !params.has('teacher') && !signinBroken && !PREVIEW) {
     let tried = true; try { tried = sessionStorage.getItem(TK('signin:tried')) === '1'; if (!tried) sessionStorage.setItem(TK('signin:tried'), '1'); } catch {}
     if (!tried) { card.append(el('p', {}, 'Signing you in with your school account…')); app.append(card); signinGo(); return; }
+    try { localStorage.setItem(TK('signin:noauto'), '1'); } catch {} // tried this tab and came back without a pass: don't send this device to Google again
+    noAuto = true;
   }
+  if (!teacher && noAuto && ON_CHROMEBOOK && CONFIG.SIGNIN_URL && !PREVIEW) card.append(el('div', { style: 'padding:8px 12px;border-radius:8px;background:#fbf1dc;margin:0 0 10px' }, 'Google sign-in didn’t work on this Chromebook (it may be signed in to a different Google account). That’s OK: pick your class period and your name below.'));
   if (!teacher && CONFIG.SIGNIN_URL && signinBroken) card.append(el('div', { class: 'err', style: 'margin:0 0 10px' }, 'Google sign-in isn’t working right now. Pick your name below. (Teacher: SIGNIN_URL must be a deployment of the same script as SCRIPT_URL.)'));
   if (!teacher && CONFIG.SIGNIN_URL && !signinBroken && !PREVIEW) {
     card.append(el('button', { class: 'btn', type: 'button', style: 'margin-top:6px;display:flex;align-items:center;gap:10px', onclick: signinGo },
@@ -43945,6 +43952,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-12', text: 'Students on a home Chromebook were being sent to Google sign-in every time, which only shows Google’s “unable to open the file” page when the Chromebook isn’t signed in with a school account. Now, after one try that doesn’t work, that Chromebook stops sending them there and shows the period and name list with a short note.' },
   { date: '2026-12-11', subjects: ['geometry'], text: 'Study guide with solutions now prints small and in 2 columns by default (about half the paper; a 10-question test went from 7 pages to 3). Use the Size menu and 2 columns box at the top to change it. Also, in the 7.3 “find x that makes it a parallelogram” angle figures, the two opposite angles that must match now share the same arc mark.' },
   { date: '2026-12-11', text: 'New 🖨 Study guide with solutions button (at the top of Try it as a student, and on answer keys): every question with its figure, choices, the answer, and the worked solution, on one printable page. With Same questions for everyone it’s exactly what the class gets, so you can hand it out for review. Print it, or Save as PDF to post in Classroom.' },
   { date: '2026-12-11', text: 'Long assignments (like a 50+ question semester review) are much faster on Chromebooks: the first questions show right away while the rest load in, clicking an answer or Check redraws only that question instead of the whole page, and drawings use less memory on Chromebooks.' },
