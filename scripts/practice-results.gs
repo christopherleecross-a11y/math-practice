@@ -88,7 +88,7 @@
  * Without the password the script returns nothing, so students can't see anyone's scores. After 10 wrong
  * passwords in 15 minutes it stops answering for 15 minutes. This Sheet still stores everything.
  */
-var SCRIPT_BUILD = '2026-12-11.1'; // which copy this is (Check for updates now shows it)
+var SCRIPT_BUILD = '2026-12-13.1'; // which copy this is (Check for updates now shows it)
 
 
 // Each subject gets its own tab (Geometry, Pre-Calculus, ACT Prep). Created automatically.
@@ -940,6 +940,8 @@ function setupOp_(d) {
   if (op === 'reportDone') return reportDone_(d);
   if (op === 'accList') return { ok: true, acc: accRows_().map(function (r) { return { id: r.id, period: r.period, name: r.name, acc: r.acc }; }) };
   if (op === 'accSave') return accSave_(d);
+  if (op === 'codesList') return codesList_();
+  if (op === 'codeNew') return codeNew_(d);
   if (op === 'mapList') return { ok: true, rows: mapRows_().map(function (r) { return { id: r.id, period: r.period, name: r.name, v: r.v }; }) };
   if (op === 'mapSave') return mapSave_(d);
   if (op === 'rosterEdit') {
@@ -1030,7 +1032,7 @@ function newSchoolYear_(d) {
       const head = sh.getRange(1, 1, 1, 12).getValues()[0];
       if (head[0] === 'Timestamp' && head[11] === 'Set key') { cleared += sh.getLastRow() - 1; clearBody(sh); }
     });
-    ['Progress', POSTED_TAB, MOVED_TAB, UNMATCHED_TAB, VISIT_TAB].forEach(function (n) { clearBody(ss.getSheetByName(n)); });
+    ['Progress', POSTED_TAB, MOVED_TAB, UNMATCHED_TAB, VISIT_TAB, CODES_TAB].forEach(function (n) { clearBody(ss.getSheetByName(n)); });
     // the Assignments tab keeps the builder's saved assignments, minus an unfinished draft
     const a = ss.getSheetByName('Assignments');
     if (a && a.getLastRow() > 1) { const v = a.getRange(2, 1, a.getLastRow() - 1, 1).getValues(); for (let i = v.length - 1; i >= 0; i--) if (String(v[i][0]) === '_draft') a.getRange(i + 2, 1, 1, a.getLastColumn()).clearContent(); }
@@ -2094,9 +2096,18 @@ function mapSave_(d) {
    Returns this school year's assignments for them: turned in (every attempt's score, the work Doc), started, and posted but not started.
    Never answers, other students, or the teacher's notes; late-day accommodations only change the "late" flag. */
 function myGrades_(d) {
-  signinCheck_(d);
-  if (d.signin !== 'google' || !d.rid) return { ok: false, signin: true };
-  const p = readPass_(d.token) || {}, rid = String(d.rid);
+  let p;
+  if (d.code) { // a student code instead of Google sign-in (wrong codes are slowed down so they can't be guessed)
+    const cache = CacheService.getScriptCache(), bad = Number(cache.get('codebad') || 0);
+    if (bad > 30) return { ok: false, codeBad: true, slow: true };
+    p = codePass_(d.code);
+    if (!p) { cache.put('codebad', String(bad + 1), 60); return { ok: false, codeBad: true }; }
+  } else {
+    signinCheck_(d);
+    if (d.signin !== 'google' || !d.rid) return { ok: false, signin: true };
+    p = readPass_(d.token) || {}; p.rid = String(d.rid);
+  }
+  const rid = String(p.rid);
   const ss = SpreadsheetApp.getActiveSpreadsheet(), now = new Date();
   const since = new Date(now.getMonth() >= 6 ? now.getFullYear() : now.getFullYear() - 1, 6, 1).getTime(); // since July 1: this school year
   const me = rosterRows_().filter(function (r) { return String(r.id) === rid; });
@@ -2145,6 +2156,53 @@ function myGrades_(d) {
   }).filter(function (x) { return x.title; });
   out.sort(function (a, b) { return (b.when || 0) - (a.when || 0); });
   return { ok: true, name: me[0] ? me[0].full : p.n || '', items: out };
+}
+
+/* ---------- 🔑 Student codes: open "My assignments & grades" without Google sign-in ----------
+   Student school accounts can't sign in on devices the school doesn't own, so each roster student gets a private code
+   (from the teacher's Classes & roster page). Hidden tab: Roster user ID | Code | Made. */
+const CODES_TAB = 'Student codes', CODE_ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I/L
+function codesSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(CODES_TAB);
+  if (!sh) { sh = ss.insertSheet(CODES_TAB); sh.appendRow(['Roster user ID', 'Code', 'Made']); sh.getRange(1, 1, 1, 3).setFontWeight('bold'); sh.getRange('A:B').setNumberFormat('@'); try { sh.hideSheet(); } catch (e) {} }
+  return sh;
+}
+function codeMake_(used) { for (;;) { let c = ''; for (let i = 0; i < 6; i++) c += CODE_ABC[Math.floor(Math.random() * CODE_ABC.length)]; if (!used[c]) { used[c] = 1; return c; } } }
+function codeMap_() { // id → code
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CODES_TAB), m = {};
+  if (sh && sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(function (r) { if (r[0] && r[1]) m[String(r[0])] = String(r[1]); });
+  return m;
+}
+function codesList_() { // every roster student's code, making any that are missing
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const sh = codesSheet_(), m = codeMap_(), used = {}, add = [];
+    Object.keys(m).forEach(function (k) { used[m[k]] = 1; });
+    const roster = rosterRows_();
+    roster.forEach(function (r) { if (!m[r.id]) { m[r.id] = codeMake_(used); add.push([r.id, m[r.id], new Date()]); } });
+    if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, 3).setValues(add);
+    return { ok: true, rows: roster.map(function (r) { return { id: r.id, period: r.period, name: String(r.full), code: m[r.id] }; }) };
+  } finally { lock.releaseLock(); }
+}
+function codeNew_(d) { // a new code for one student (the old one stops working)
+  const id = String(d.id || ''); if (!id) return { ok: false, error: 'No student.' };
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const sh = codesSheet_(), m = codeMap_(), used = {}; Object.keys(m).forEach(function (k) { used[m[k]] = 1; });
+    const c = codeMake_(used), n = sh.getLastRow() - 1, ids = n > 0 ? sh.getRange(2, 1, n, 1).getValues().map(function (r) { return String(r[0]); }) : [];
+    const at = ids.indexOf(id);
+    if (at >= 0) sh.getRange(at + 2, 2, 1, 2).setValues([[c, new Date()]]); else sh.appendRow([id, c, new Date()]);
+    return { ok: true, id: id, code: c };
+  } finally { lock.releaseLock(); }
+}
+// a typed code → { rid, ps, n } like a Google pass (null if it doesn't match); a few wrong tries per minute at most
+function codePass_(code) {
+  const c = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); if (c.length !== 6) return null;
+  const m = codeMap_(); let id = null; Object.keys(m).forEach(function (k) { if (m[k] === c) id = k; });
+  if (!id) return null;
+  const rows = rosterRows_().filter(function (r) { return r.id === id; }); if (!rows.length) return null;
+  return { rid: id, ps: rows.map(function (r) { return r.period; }), n: String(rows[0].full) };
 }
 
 function myAcc_(d) {

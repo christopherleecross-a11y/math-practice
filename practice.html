@@ -36866,6 +36866,45 @@ function readAloudBtn(q) {
 // teacher: the Accommodations card on Classes & roster
 // 📈 MAP Growth (Math) scores: RIT and percentile for fall, winter, and spring, per student, saved to the teacher's Sheet ("MAP Math" tab)
 const MAP_COLS = [['fall', 'Fall RIT'], ['fallP', 'Fall %ile'], ['win', 'Winter RIT'], ['winP', 'Winter %ile'], ['spr', 'Spring RIT'], ['sprP', 'Spring %ile']];
+/* 🔑 Student codes (Classes & roster): each student's private code for My assignments & grades on a device that isn't the school's */
+function codesCard(roster, card) {
+  const list = el('div', {}), perSel = el('select', { style: 'width:auto' }), msg = el('div', { class: 'small', style: 'margin:6px 0' });
+  let rows = null;
+  const gradesUrl = location.origin + location.pathname + '?' + (TEACHER_ID ? `t=${TEACHER_ID}&` : '') + 'grades=1';
+  const draw = () => {
+    list.innerHTML = ''; if (!rows) return;
+    const pers = [...new Set(rows.map((r) => r.period))].sort((a, b) => perOrder(a) - perOrder(b)), was = perSel.value; perSel.innerHTML = '';
+    perSel.append(el('option', { value: '' }, 'All periods')); pers.forEach((p) => perSel.append(el('option', { value: p }, `${p} period`))); perSel.value = pers.includes(was) ? was : '';
+    const mine = rows.filter((r) => !perSel.value || r.period === perSel.value).sort((a, b) => perOrder(a.period) - perOrder(b.period) || lastFirst(a.name).localeCompare(lastFirst(b.name)));
+    const tb = el('table', { style: 'width:100%;border-collapse:collapse;font-size:15px' }, el('tr', {}, ...['Period', 'Student', 'Code', ''].map((h) => el('th', { style: 'text-align:left;padding:4px 6px;border-bottom:1px solid var(--line)' }, h))));
+    mine.forEach((r) => {
+      const b = el('button', { class: 'btn secondary', type: 'button', style: 'margin:0;padding:2px 10px;font-size:13px' }, 'New code');
+      b.onclick = async () => { if (!confirm(`Give ${r.name} a new code? Their old code stops working.`)) return; b.disabled = true; let g; try { g = await setupPost('codeNew', { id: r.id }); } catch { g = { ok: false }; } b.disabled = false; if (g && g.ok) { r.code = g.code; draw(); } else msg.textContent = 'Couldn’t make a new code. Try again.'; };
+      tb.append(el('tr', {}, el('td', { style: 'padding:4px 6px' }, r.period), el('td', { style: 'padding:4px 6px' }, r.name), el('td', { style: 'padding:4px 6px;font:700 16px ui-monospace,Menlo,monospace;letter-spacing:1px' }, r.code.replace(/^(...)/, '$1-')), el('td', { style: 'padding:4px 6px' }, b)));
+    });
+    list.append(el('div', { style: 'overflow-x:auto' }, tb));
+  };
+  const printSlips = () => {
+    const mine = rows.filter((r) => !perSel.value || r.period === perSel.value).sort((a, b) => perOrder(a.period) - perOrder(b.period) || lastFirst(a.name).localeCompare(lastFirst(b.name)));
+    const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+    const w = window.open('', '_blank'); if (!w) { alert('Allow pop-ups for this page, then try again.'); return; }
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Student codes</title><style>body{font:14px Arial,sans-serif;margin:16px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:0}.s{border:1px dashed #999;padding:12px 14px;break-inside:avoid}.n{font-weight:700;font-size:15px}.c{font:700 24px ui-monospace,Menlo,monospace;letter-spacing:3px;margin:6px 0}.u{font-size:11px;color:#444;word-break:break-all}@media print{button{display:none}}</style></head><body><button onclick="print()">🖨 Print</button><div class="grid">${mine.map((r) => `<div class="s"><div class="n">${esc(r.name)} · ${esc(r.period)} period</div><div>Your code for “My assignments &amp; grades” on ${esc(CONFIG.TEACHER_NAME || 'the')} practice site:</div><div class="c">${esc(r.code.replace(/^(...)/, '$1-'))}</div><div class="u">${esc(gradesUrl)}</div><div class="u">Keep it private: it shows your grades.</div></div>`).join('')}</div></body></html>`);
+    w.document.close();
+  };
+  const show = el('button', { class: 'btn', type: 'button', style: 'margin:0' }, '🔑 Show student codes');
+  const printB = el('button', { class: 'btn secondary', type: 'button', style: 'margin:0;display:none' }, '🖨 Print code slips');
+  printB.onclick = printSlips; perSel.onchange = draw; perSel.style.display = 'none';
+  show.onclick = async () => {
+    show.disabled = true; msg.textContent = 'Loading codes…';
+    let g; try { g = await setupPost('codesList'); } catch { g = { ok: false }; }
+    show.disabled = false;
+    if (!g || !g.ok) { msg.textContent = g && /unknown/i.test(g.error || '') ? 'Your Sheet’s script is still updating to add this (within about 10 minutes). Try again shortly.' : 'Couldn’t load the codes. Try again.'; return; }
+    rows = g.rows || []; msg.textContent = rows.length ? '' : 'No roster yet. Refresh the roster from Classroom above first.';
+    show.style.display = 'none'; perSel.style.display = ''; printB.style.display = ''; draw();
+  };
+  return card('🔑 Student codes (grades at home)', el('p', { class: 'small' }, 'Student school accounts can only sign in on school devices, so students use a private code to open “My assignments & grades” at home. Each student has their own; it shows only their grades. Hand them out with Print code slips (cut them apart). If a code gets shared, give that student a New code. Codes are kept on a hidden “Student codes” tab in your Sheet and cleared at the end of the year.'),
+    el('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, show, perSel, printB), msg, list);
+}
 function mapCard(roster, card, th, td) {
   const list = el('div', {}), perSel = el('select', { style: 'width:auto' }), msg = el('div', { class: 'small', style: 'margin:6px 0' });
   let MAP = [];
@@ -37811,11 +37850,20 @@ async function myGradesScreen() {
   app.innerHTML = '';
   document.getElementById('title').textContent = 'My assignments & grades';
   document.getElementById('subtitle').textContent = CONFIG.TEACHER_NAME ? `${CONFIG.TEACHER_NAME}’s class` : '';
+  let code = ''; try { code = localStorage.getItem(TK('grades:code')) || ''; } catch {}
   const pass = signinPass(), back = el('a', { href: '#', style: 'color:var(--accent);font-weight:600', onclick: (e) => { e.preventDefault(); if (params.has('grades')) location.href = location.pathname; else if (state) render(); else startScreen(false); } }, '← Back');
-  if (!pass) {
-    app.append(el('div', { class: 'card' }, el('p', {}, 'To see your grades, sign in with your school Google account first (so nobody else can see them).'),
+  if (!pass && !code) {
+    const ci = el('input', { type: 'text', placeholder: 'ABC-123', autocomplete: 'off', style: 'width:150px;font:700 18px ui-monospace,Menlo,monospace;letter-spacing:2px;text-transform:uppercase' }), cerr = el('div', { class: 'err' });
+    const go = () => { const c = ci.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (c.length !== 6) { cerr.textContent = 'Your code has 6 letters and numbers.'; return; } try { localStorage.setItem(TK('grades:code'), c); } catch {} myGradesScreen(); };
+    ci.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+    app.append(el('div', { class: 'card' }, el('p', { style: 'margin-top:0' }, el('strong', {}, 'At home? '), 'Type the code your teacher gave you.'),
+      el('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, ci, el('button', { class: 'btn', type: 'button', style: 'margin:0', onclick: go }, 'Open my grades')), cerr,
+      el('div', { style: 'display:flex;align-items:center;gap:10px;margin:16px 0 8px;color:var(--muted)' }, el('hr', { style: 'flex:1;border:0;border-top:1px solid var(--line)' }), 'or, on a school Chromebook', el('hr', { style: 'flex:1;border:0;border-top:1px solid var(--line)' }))));
+  }
+  if (!pass && !code) {
+    app.append(el('div', { class: 'card' }, el('p', {}, 'Sign in with your school Google account (so nobody else can see your grades).'),
       CONFIG.SIGNIN_URL ? el('button', { class: 'btn', onclick: () => { const u = new URL(location.href); u.searchParams.set('grades', '1'); history.replaceState(null, '', u); signinGo(); } }, 'Sign in with Google') : el('p', { class: 'small' }, 'Google sign-in isn’t set up for this class yet.'),
-      CONFIG.SIGNIN_URL && !ON_CHROMEBOOK ? el('p', { class: 'small', style: 'margin:8px 0 0' }, 'On a phone or home computer, Google may say “Sorry, unable to open the file at this time.” That means your browser is signed in to a different Google account. Open this page in a private (incognito) tab and sign in with your school account (…@stu.atoka.org), or use your school Chromebook. Your assignments themselves don’t need this: open them from Google Classroom and pick your name.') : '',
+      CONFIG.SIGNIN_URL && !ON_CHROMEBOOK ? el('p', { class: 'small', style: 'margin:8px 0 0' }, 'School accounts only sign in on school devices. On a phone or home computer, use your student code above instead.') : '',
       el('p', { style: 'margin:10px 0 0' }, back)));
     return;
   }
@@ -37823,12 +37871,13 @@ async function myGradesScreen() {
   app.append(el('p', { style: 'margin:0 4px 10px' }, back), box);
   let g;
   try {
-    const res = await fetch(CONFIG.SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'myGrades', token: pass.token }) });
+    const res = await fetch(CONFIG.SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(pass ? { action: 'myGrades', token: pass.token } : { action: 'myGrades', code }) });
     g = await res.json();
   } catch { g = { ok: false, error: 'offline' }; }
   box.innerHTML = '';
   if (!g || !g.ok) {
     if (g && g.signin) { signOut(); return myGradesScreen(); }
+    if (g && g.codeBad) { try { localStorage.removeItem(TK('grades:code')); } catch {} box.append(el('p', {}, g.slow ? 'Too many wrong codes were just tried. Wait a minute, then try again.' : 'That code didn’t match. Check it and try again.'), el('button', { class: 'btn', onclick: myGradesScreen }, 'Try again')); return; }
     box.append(el('p', {}, g && /unknown action/i.test(g.error || '') ? 'This is brand new and your teacher’s Sheet is still updating to add it. Try again in a few minutes.' : 'Couldn’t load your grades just now. Check your internet and try again.'),
       el('button', { class: 'btn', onclick: myGradesScreen }, 'Try again'));
     return;
@@ -37842,6 +37891,7 @@ async function myGradesScreen() {
     panels.a = box; panels.s = stuSkillsPanel(its); panels.m = stuMissedPanel(its); panels.l = stuLibraryPanel(its);
     box.before(tabBar); box.after(panels.s, panels.m, panels.l); show('a');
   }
+  if (!pass && code) box.append(el('div', { class: 'small', style: 'text-align:right;margin:-4px 0 6px' }, 'Opened with your student code · ', el('a', { href: '#', style: 'color:var(--accent);font-weight:600', onclick: (e) => { e.preventDefault(); try { localStorage.removeItem(TK('grades:code')); } catch {} myGradesScreen(); } }, 'Not you? Forget the code on this device')));
   const items = g.items || [], when = (t) => (t ? new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' }) : '');
   const pct = (x) => (x == null ? '' : Math.round(100 * x) + '%');
   const done = items.filter((x) => x.status === 'done');
@@ -40125,6 +40175,7 @@ async function classesScreen() {
   // accommodations (IEP / 504) for each student
   app.append(accCard(roster, card, th, td, note));
   app.append(mapCard(roster, card, th, td));
+  if (CONFIG.SIGNIN_URL) app.append(codesCard(roster, card));
 
   // 4. names that didn't match a student (from before Google sign-in, or a typed name)
   { const box = card('❓ Names to match');
@@ -43952,6 +44003,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-13', text: 'Student codes: school accounts can only sign in on school devices, so students can now open “My assignments & grades” at home with a private 6-character code. On Classes & roster, click 🔑 Show student codes, then 🖨 Print code slips to cut apart and hand out. Each code shows only that student’s grades; if one gets shared, click New code for that student.' },
   { date: '2026-12-12', text: 'Students on a home Chromebook were being sent to Google sign-in every time, which only shows Google’s “unable to open the file” page when the Chromebook isn’t signed in with a school account. Now, after one try that doesn’t work, that Chromebook stops sending them there and shows the period and name list with a short note.' },
   { date: '2026-12-11', subjects: ['geometry'], text: 'Study guide with solutions now prints small and in 2 columns by default (about half the paper; a 10-question test went from 7 pages to 3). Use the Size menu and 2 columns box at the top to change it. Also, in the 7.3 “find x that makes it a parallelogram” angle figures, the two opposite angles that must match now share the same arc mark.' },
   { date: '2026-12-11', text: 'New 🖨 Study guide with solutions button (at the top of Try it as a student, and on answer keys): every question with its figure, choices, the answer, and the worked solution, on one printable page. With Same questions for everyone it’s exactly what the class gets, so you can hand it out for review. Print it, or Save as PDF to post in Classroom.' },
@@ -44146,6 +44198,7 @@ function helpScreen(open) {
         [B('Move a student to another period'), ': pick the student and the new period. Their old scores stay with them.'],
         ['Nicknames: if a student types a different name than Classroom has (Mike for Michael), add it so their scores still match.'],
         [B('📈 My skills, 🔁 Missed questions, 📚 Lesson library'), ': tabs on the students’ grades page. Practice from them is ungraded (nothing is sent to you) and uses new numbers, hints, worked examples, and videos.'],
+        [B('🔑 Student codes'), ' (Classes & roster): each student’s private code for opening their grades page at home, where school accounts can’t sign in. Print code slips to hand out; New code replaces one that got shared.'],
         [B('📋 Students’ own grades'), ': a student signed in with Google can open “See all my assignments and grades” (on the start screen and after turning in) to see their scores (no overall average), missing and late work, and what’s left to do. Post the page in Classroom with ?grades=1 at the end of your practice page address. Students who picked their name instead of signing in are asked to sign in first. Late-day accommodations are counted but never shown.'],
         [B('Change your dashboard password'), ' in ', B('🔑 Settings'), ' at the bottom of this tab. Other computers will ask for the new one.'],
         [B('🤖 AI mistake help'), ': in ', B('🔑 Settings'), ' at the bottom, paste your Anthropic API key (from platform.claude.com, Get API key) under AI key, then check ', B('Turn on mistake help'), ', pick the helps per student per day, and set the monthly budget. It shows what’s been spent this month; when the budget is used up, the button stops until next month. Turn it on or off for each assignment with the AI mistake help box under Homework help.'],
