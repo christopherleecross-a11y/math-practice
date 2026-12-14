@@ -44003,6 +44003,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-14', text: 'Build an assignment: a counter in the bottom-right corner now shows how many questions you’ve selected, and stays in view while you scroll through the chapters.' },
   { date: '2026-12-13', text: 'Student codes: school accounts can only sign in on school devices, so students can now open “My assignments & grades” at home with a private 6-character code. On Classes & roster, click 🔑 Show student codes, then 🖨 Print code slips to cut apart and hand out. Each code shows only that student’s grades; if one gets shared, click New code for that student.' },
   { date: '2026-12-12', text: 'Students on a home Chromebook were being sent to Google sign-in every time, which only shows Google’s “unable to open the file” page when the Chromebook isn’t signed in with a school account. Now, after one try that doesn’t work, that Chromebook stops sending them there and shows the period and name list with a short note.' },
   { date: '2026-12-11', subjects: ['geometry'], text: 'Study guide with solutions now prints small and in 2 columns by default (about half the paper; a 10-question test went from 7 pages to 3). Use the Size menu and 2 columns box at the top to change it. Also, in the 7.3 “find x that makes it a parallelogram” angle figures, the two opposite angles that must match now share the same arc mark.' },
@@ -45246,6 +45247,8 @@ function builder() {
 
   const list = el('div', { class: 'card' });
   const totalEl = el('strong', {}, '0');
+  // a count that stays in view while choosing questions (the full total is also at the bottom, by the link)
+  const pillN = el('strong', {}, '0'), pill = el('div', { style: 'position:fixed;right:18px;bottom:18px;z-index:50;background:var(--accent,#692b31);color:#fff;border-radius:999px;padding:9px 16px;font-size:15px;box-shadow:0 3px 10px rgba(0,0,0,.25);pointer-events:none' }, '📝 ', pillN, ' questions selected');
   // each section folds up; sections with questions chosen start open
   // chapters fold up too: each chapter holds its sections
   const openSaved = store.get(TK('builder:open')) || {}, secs = {};
@@ -45376,7 +45379,7 @@ function builder() {
   });
   Object.entries(secs).forEach(([sec, S]) => { S.box.open = openSaved[sec] ?? S.ids.some((id) => counts[id] > 0 || bonusCounts[id] > 0); });
   refreshBadges();
-  app.append(list);
+  app.append(list, pill);
 
   const linkIn = el('input', { type: 'text', readonly: 'readonly', style: 'font-size:14px' });
   const keyLink = el('a', { target: '_blank', rel: 'noopener' }, 'Open the answer key for this assignment');
@@ -45482,6 +45485,7 @@ function builder() {
     const bItems = QUESTION_TYPES.filter((t) => bonusCounts[t.id] > 0).map((t) => [t.id, bonusCounts[t.id], t.writtenOnly || t.sketch ? 'mc' : bonusFormats[t.id] === 'fr' ? 'fr' : 'mc', 'b']);
     const nBonus = bItems.reduce((a, [, n]) => a + n, 0), bp = Math.max(0.5, Math.min(50, Math.round(2 * (+bonusPctIn.value || 5)) / 2));
     totalEl.textContent = String(total) + (nBonus ? ` + ${nBonus} bonus (each adds ${fmt(bp)}% if right)` : '');
+    pillN.textContent = String(total); pill.lastChild.textContent = ` question${total === 1 ? '' : 's'} selected` + (nBonus ? ` + ${nBonus} bonus` : '');
     bonusGray();
     const title = titleIn.value.trim() || 'Custom Practice';
     changedNow = false;
