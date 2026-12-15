@@ -37443,7 +37443,7 @@ function startScreen0(teacher = false) {
     card.append(el('div', { style: 'display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 14px;border-radius:10px;background:var(--accent-soft)' },
       el('div', { style: 'flex:1;min-width:200px' }, el('div', { class: 'small' }, 'Signed in with Google as'), el('strong', {}, pass.n), pass.ps.length === 1 ? el('span', {}, ` · ${pass.ps[0]} period`) : ''),
       el('a', { href: '#', style: 'color:var(--accent);font-weight:600', onclick: (e) => { e.preventDefault(); signOut(); startScreen(false); } }, 'Not you? Sign out')));
-    card.append(el('p', { style: 'margin:8px 0 0' }, el('a', { href: '#', style: 'color:var(--accent);font-weight:600', onclick: (e) => { e.preventDefault(); myGradesScreen(); } }, '📋 See all my assignments and grades')));
+    card.append(el('p', { style: 'margin:8px 0 0;display:flex;gap:18px;flex-wrap:wrap' }, el('a', { href: '#', style: 'color:var(--accent);font-weight:600', onclick: (e) => { e.preventDefault(); myGradesScreen(); } }, '📋 See all my assignments and grades'), actPrepA()));
     if (pSel) card.append(el('label', { for: 'period' }, 'Class period'), pSel);
     card.append(el('button', { class: 'btn', onclick: () => {
       const sk = pickedSet(setSel, setKey), period = pSel ? pSel.value : pass.ps[0];
@@ -37847,6 +37847,8 @@ function stuNotesNode(k) {
    practice.html?actprep=1 (add t=spencer for Mr. Spencer's): the two full practice tests (45 questions, 50 minutes, like the real
    ACT, with an estimated score and topic breakdown at the end), a quick 10-question mixed quiz (new questions each time), and practice
    by topic with hints and worked examples. Everything opens as ungraded practice (review=1): nothing is sent to the teacher. */
+const actPrepUrl = () => location.pathname + '?' + (TEACHER_ID ? `t=${TEACHER_ID}&` : '') + 'actprep=1';
+const actPrepA = (st = '') => el('a', { href: actPrepUrl(), target: '_blank', rel: 'noopener', style: 'color:var(--accent);font-weight:600;' + st }, '🎯 ACT Math practice');
 function actPrepLink(types, title, kind, extra = {}) {
   const q = new URLSearchParams(); if (TEACHER_ID) q.set('t', TEACHER_ID);
   q.set('mix', types.filter((t) => TEMPLATES[t]).map((t) => t + '.1').join('_')); q.set('title', title); q.set('subject', 'act'); q.set('act', kind);
@@ -37891,6 +37893,7 @@ async function myGradesScreen() {
   document.getElementById('subtitle').textContent = CONFIG.TEACHER_NAME ? `${CONFIG.TEACHER_NAME}’s class` : '';
   let code = ''; try { code = localStorage.getItem(TK('grades:code')) || ''; } catch {}
   const pass = signinPass(), back = el('a', { href: '#', style: 'color:var(--accent);font-weight:600', onclick: (e) => { e.preventDefault(); if (params.has('grades')) location.href = location.pathname; else if (state) render(); else startScreen(false); } }, '← Back');
+  if (!pass && !code) app.append(el('p', { style: 'margin:0 4px 10px;text-align:right' }, actPrepA()));
   if (!pass && !code) {
     const ci = el('input', { type: 'text', placeholder: 'ABC-123', autocomplete: 'off', style: 'width:150px;font:700 18px ui-monospace,Menlo,monospace;letter-spacing:2px;text-transform:uppercase' }), cerr = el('div', { class: 'err' });
     const go = () => { const c = ci.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (c.length !== 6) { cerr.textContent = 'Your code has 6 letters and numbers.'; return; } try { localStorage.setItem(TK('grades:code'), c); } catch {} myGradesScreen(); };
@@ -37907,7 +37910,7 @@ async function myGradesScreen() {
     return;
   }
   const box = el('div', { class: 'card' }, el('p', {}, 'Loading your assignments…'));
-  app.append(el('p', { style: 'margin:0 4px 10px' }, back), box);
+  app.append(el('p', { style: 'margin:0 4px 10px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap' }, back, actPrepA()), box);
   let g;
   try {
     const res = await fetch(CONFIG.SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(pass ? { action: 'myGrades', token: pass.token } : { action: 'myGrades', code }) });
@@ -39522,7 +39525,7 @@ function refreshStatus() {
   if (st === 'none' || st === 'preview') s.className = 'status wait';
 }
 function resultsCard() {
-  const card0 = resultsCard0(); if (signinPass() && (!PREVIEW || REVIEW)) card0.append(el('p', { style: 'margin:12px 0 0' }, el('a', { href: '#', style: 'color:var(--accent);font-weight:600', onclick: (e) => { e.preventDefault(); myGradesScreen(); } }, '📋 See all my assignments and grades')));
+  const card0 = resultsCard0(); if (!PREVIEW || REVIEW) card0.append(el('p', { style: 'margin:12px 0 0;display:flex;gap:18px;flex-wrap:wrap' }, el('a', { href: '#', style: 'color:var(--accent);font-weight:600', onclick: (e) => { e.preventDefault(); myGradesScreen(); } }, '📋 See all my assignments and grades'), actPrepA()));
   return card0;
 }
 function resultsCard0() {
@@ -44042,6 +44045,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-15', text: 'A 🎯 ACT Math practice link now sits next to “See all my assignments and grades” (on the start screen and after turning in) and at the top of the students’ grades page.' },
   { date: '2026-12-15', text: 'Students can practice for the ACT on their own: post your practice page address with ?actprep=1 on the end in Classroom (it’s also a button on their Lesson library tab). They get the two full practice tests (45 questions, 50 minutes, with an estimated ACT math score and topic breakdown), a 10-question quick quiz that’s different every time, and practice by topic with hints and worked examples. None of it is graded or sent to you.' },
   { date: '2026-12-14', text: 'Build an assignment: a counter in the bottom-right corner now shows how many questions you’ve selected, and stays in view while you scroll through the chapters.' },
   { date: '2026-12-13', text: 'Student codes: school accounts can only sign in on school devices, so students can now open “My assignments & grades” at home with a private 6-character code. On Classes & roster, click 🔑 Show student codes, then 🖨 Print code slips to cut apart and hand out. Each code shows only that student’s grades; if one gets shared, click New code for that student.' },
