@@ -37800,6 +37800,7 @@ function stuMissedPanel(items) {
 }
 function stuLibraryPanel(items) {
   const card = el('div', { class: 'card' });
+  card.append(el('a', { class: 'btn secondary', href: location.pathname + '?' + (TEACHER_ID ? `t=${TEACHER_ID}&` : '') + 'actprep=1', target: '_blank', rel: 'noopener', style: 'float:right;margin:0;text-decoration:none' }, '🎯 ACT Math practice'));
   card.append(el('h3', { style: 'margin:0 0 4px' }, '📚 Lesson library'), stuNote('Every lesson’s notes and examples (with answers), its vocabulary, and practice (with videos in the homework help). Open the section you need.'));
   const used = new Set(stuQuestions(items).map((x) => (stuTypeInfo(x.tpl) || {}).subject).filter(Boolean));
   items.forEach((x) => { const s = Object.keys(SUBJECTS).find((k) => SUBJECTS[k] === x.subject); if (s) used.add(s); });
@@ -37840,6 +37841,44 @@ function stuNotesNode(k) {
     one.append(sol, b); box.append(one);
   });
   return box;
+}
+
+/* ---------- 🎯 ACT Math practice (students, any time, not graded) ----------
+   practice.html?actprep=1 (add t=spencer for Mr. Spencer's): the two full practice tests (45 questions, 50 minutes, like the real
+   ACT, with an estimated score and topic breakdown at the end), a quick 10-question mixed quiz (new questions each time), and practice
+   by topic with hints and worked examples. Everything opens as ungraded practice (review=1): nothing is sent to the teacher. */
+function actPrepLink(types, title, kind, extra = {}) {
+  const q = new URLSearchParams(); if (TEACHER_ID) q.set('t', TEACHER_ID);
+  q.set('mix', types.filter((t) => TEMPLATES[t]).map((t) => t + '.1').join('_')); q.set('title', title); q.set('subject', 'act'); q.set('act', kind);
+  const base = kind === 'test' ? { retries: '0', hints: '', more: '0' } : { retries: '3', checks: '1', hints: '1', more: '1' };
+  Object.entries({ ...base, ...extra, lock: '0', g: '2', review: '1' }).forEach(([k, v]) => { if (v !== '') q.set(k, v); });
+  return location.origin + location.pathname + '?' + q.toString();
+}
+function actPrepScreen() {
+  app.innerHTML = '';
+  document.getElementById('title').textContent = 'ACT Math practice';
+  document.getElementById('subtitle').textContent = 'Practice any time · not graded · new numbers every time';
+  const A = QUESTION_TYPES.filter((t) => t.subject === 'act' && TEMPLATES[t.id]), tests = {}, topics = {};
+  A.forEach((t) => { (/^Practice Test/.test(t.section) ? tests : topics)[t.section] = ((/^Practice Test/.test(t.section) ? tests : topics)[t.section] || []).concat(t.id); });
+  const btn = (href, label, primary) => el('a', { class: primary ? 'btn' : 'btn secondary', href, target: '_blank', rel: 'noopener', style: 'margin:0;text-decoration:none;display:inline-block' }, label);
+  app.append(el('div', { class: 'card' }, el('h3', { style: 'margin:0 0 4px' }, '📝 Full practice test'),
+    el('p', { class: 'small', style: 'margin:0 0 10px' }, '45 questions in 50 minutes with 4 answer choices, like the real ACT math test. No hints during the test. At the end you get an estimated ACT math score, how you did on each topic, and the worked solutions.'),
+    el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, ...Object.keys(tests).sort().map((s) => btn(actPrepLink(tests[s], `ACT ${s}`, 'test', { time: '50' }), `▶ ${s}`, true)))));
+  const quiz = btn('#', '▶ New 10-question quiz', true);
+  quiz.onclick = (e) => { const all = Object.values(topics).flat(), pick = []; while (pick.length < Math.min(10, all.length)) { const t = all[Math.floor(Math.random() * all.length)]; if (!pick.includes(t)) pick.push(t); } quiz.href = actPrepLink(pick, 'ACT quick quiz', 'quiz', { time: '12' }); };
+  app.append(el('div', { class: 'card' }, el('h3', { style: 'margin:0 0 4px' }, '⚡ Quick quiz'),
+    el('p', { class: 'small', style: 'margin:0 0 10px' }, '10 questions from every topic, 12 minutes (about the real test’s pace). Different questions each time, with a rough score estimate at the end.'), quiz));
+  const byCh = {}; Object.keys(topics).forEach((s) => (byCh[s.split('.')[0]] = byCh[s.split('.')[0]] || []).push(s));
+  const chName = { 3: 'Numbers', 4: 'Algebra', 5: 'Functions', 6: 'Geometry', 7: 'Statistics and probability' };
+  const card = el('div', { class: 'card' }, el('h3', { style: 'margin:0 0 4px' }, '🎯 Practice by topic'),
+    el('p', { class: 'small', style: 'margin:0 0 6px' }, 'Pick a topic to work on. You can check each answer (3 tries), and use hints, worked examples, and videos.'));
+  Object.keys(byCh).sort((a, b) => a - b).forEach((ch) => {
+    card.append(el('div', { style: 'font-weight:700;margin:12px 0 4px' }, chName[ch] || `Chapter ${ch}`));
+    byCh[ch].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).forEach((s) => card.append(el('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:5px 0;border-bottom:1px solid var(--line)' },
+      el('span', { style: 'flex:1;min-width:220px' }, s, el('span', { class: 'small', style: 'margin-left:6px' }, `(${topics[s].length} kinds)`)),
+      btn(actPrepLink(topics[s].slice(0, 12), `ACT practice: ${s}`, 'topic'), '✏️ Practice'))));
+  });
+  app.append(card);
 }
 
 /* ---------- 📋 My assignments & grades (students) ----------
@@ -44003,6 +44042,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-15', text: 'Students can practice for the ACT on their own: post your practice page address with ?actprep=1 on the end in Classroom (it’s also a button on their Lesson library tab). They get the two full practice tests (45 questions, 50 minutes, with an estimated ACT math score and topic breakdown), a 10-question quick quiz that’s different every time, and practice by topic with hints and worked examples. None of it is graded or sent to you.' },
   { date: '2026-12-14', text: 'Build an assignment: a counter in the bottom-right corner now shows how many questions you’ve selected, and stays in view while you scroll through the chapters.' },
   { date: '2026-12-13', text: 'Student codes: school accounts can only sign in on school devices, so students can now open “My assignments & grades” at home with a private 6-character code. On Classes & roster, click 🔑 Show student codes, then 🖨 Print code slips to cut apart and hand out. Each code shows only that student’s grades; if one gets shared, click New code for that student.' },
   { date: '2026-12-12', text: 'Students on a home Chromebook were being sent to Google sign-in every time, which only shows Google’s “unable to open the file” page when the Chromebook isn’t signed in with a school account. Now, after one try that doesn’t work, that Chromebook stops sending them there and shows the period and name list with a short note.' },
@@ -45683,6 +45723,7 @@ function init() {
     return;
   }
   if (params.has('grades')) return myGradesScreen();
+  if (params.has('actprep')) return actPrepScreen();
   startScreen(false);
 }
 if (MYQ_START) { app.innerHTML = '<div class="card">Loading…</div>'; MYQ_START.finally(() => { app.innerHTML = ''; init(); }); } else init();
