@@ -88,7 +88,7 @@
  * Without the password the script returns nothing, so students can't see anyone's scores. After 10 wrong
  * passwords in 15 minutes it stops answering for 15 minutes. This Sheet still stores everything.
  */
-var SCRIPT_BUILD = '2026-12-16.2'; // which copy this is (Check for updates now shows it)
+var SCRIPT_BUILD = '2026-12-16.3'; // which copy this is (Check for updates now shows it)
 
 
 // Each subject gets its own tab (Geometry, Pre-Calculus, ACT Prep). Created automatically.
@@ -229,6 +229,10 @@ function doPost(e) {
   if (d.action === 'dashboard') {
     let out;
     try { out = dashboard_(d); } catch (err) { out = { ok: false, error: String(err) }; }
+    return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+  }
+  if (d.action === 'pauseState') { // the student's page asks every 30 seconds: has the teacher paused this assignment? (one Script property read, no Sheet)
+    let out; try { out = { ok: true, paused: pauseFor_(String(d.key || ''), String(d.period || '')) }; } catch (err) { out = { ok: false, error: String(err) }; }
     return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
   }
   if (d.action === 'saveProgress' || d.action === 'loadProgress') {

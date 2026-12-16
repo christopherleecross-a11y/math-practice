@@ -39802,6 +39802,20 @@ function showShield(why) {
   sh.style.display = 'flex';
   document.body.classList.add('shielded');
 }
+// every 30 seconds while an assignment is open on the screen, ask the Sheet whether the teacher paused it
+// (saves also carry it, but a student who is only reading or thinking doesn't save)
+let pausePolling = false;
+async function pausePoll() {
+  if (pausePolling || !state || state.teacher || PREVIEW || state.submitted || state.frozen || !CONFIG.SCRIPT_URL || document.hidden || !document.getElementById('app')) return;
+  pausePolling = true; const st = state;
+  try {
+    const res = await fetch(CONFIG.SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'pauseState', key: st.base, period: st.period }) });
+    const g = await res.json().catch(() => null);
+    if (g && g.ok && state === st) { PAUSE_SEEN[st.base] = g.paused || 0; pauseCheck(); }
+  } catch {} finally { pausePolling = false; }
+}
+setTimeout(() => { pausePoll(); setInterval(() => { try { pausePoll(); } catch {} }, 30000); }, Math.floor(Math.random() * 30000)); // spread out so a class doesn't all ask at once
+document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(() => { try { pausePoll(); } catch {} }, 1500); });
 function pauseCheck() { // the teacher paused this assignment (seen on a save): lock now
   if (!state || state.teacher || PREVIEW || state.submitted || state.frozen) return;
   const t = PAUSE_SEEN[state.base]; if (!t || state.pauseOk === t) return;
@@ -39975,7 +39989,7 @@ function pauseControls(title, wip) {
     if (r && r.ok) { D.pauses = r.pauses; dashRender(); } else msg.textContent = r && /unknown/i.test(r.error || '') ? 'Your Sheet’s script is still updating to add this (within about 10 minutes).' : 'Couldn’t change it. Try again.';
   };
   const b = el('button', { class: on ? 'btn' : 'btn secondary', type: 'button', style: 'margin:0', onclick: () => go(!on) }, on ? '▶ Resume for everyone' : '⏸ Pause it');
-  wrap.append(b, el('span', { class: 'small', style: 'flex:1;min-width:240px' }, on ? `⏸ Paused ${dashDate(P[on].t)}${P[on].periods && P[on].periods.length ? ' (' + P[on].periods.join(', ') + ' period)' : ''}. Students who haven’t turned it in are locked out (answers saved) until you unlock them below or resume it. (Open pages lock the next time they save.)` : `Pause it when class ends: anyone who hasn’t turned it in is locked out, at school or at home, until you unlock them (here, or your PIN on their Chromebook) when they come back to finish.`), msg);
+  wrap.append(b, el('span', { class: 'small', style: 'flex:1;min-width:240px' }, on ? `⏸ Paused ${dashDate(P[on].t)}${P[on].periods && P[on].periods.length ? ' (' + P[on].periods.join(', ') + ' period)' : ''}. Students who haven’t turned it in are locked out (answers saved) until you unlock them below or resume it. (Open Chromebooks lock within about 30 seconds.)` : `Pause it when class ends: anyone who hasn’t turned it in is locked out, at school or at home, until you unlock them (here, or your PIN on their Chromebook) when they come back to finish.`), msg);
   return wrap;
 }
 async function dashUnlock(p, btn) {
