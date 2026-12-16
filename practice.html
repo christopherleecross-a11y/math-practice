@@ -37595,6 +37595,7 @@ async function begin(setKey, period, name, teacher, teacherAttempt = 1, rid = nu
     tries, status: { ...(saved.status || {}), ...Object.fromEntries(Object.keys(carried).map((i) => [i, 'kept'])) }, carry: carried, history: saved.history || {}, flash: {}, ai: (!teacher && saved.ai) || {}, proofShown: {},
     drawings: (!teacher && store.get(key + ':draw')) || {}, drawOn: {}, work: (!teacher && store.get(key + ':work')) || {} };
   if (!teacher && setting(setKey, 'mastery')) masteryInit(saved);
+  if (!teacher && !PREVIEW && state.frozen && state.frozenWhy === 'paused' && PAUSE_SEEN[base] === 0) { state.frozen = false; state.frozenWhy = ''; state.pauseOk = state.pausedAt; } // the teacher resumed it
   if (!teacher && !PREVIEW && !state.submitted && !state.frozen && PAUSE_SEEN[base] && state.pauseOk !== PAUSE_SEEN[base]) { state.frozen = true; state.frozenWhy = 'paused'; state.pausedAt = PAUSE_SEEN[base]; }
   if (!teacher) { saveState(); store.set(base + ':meta', meta); }
   if (!teacher && state.submitted && !state.submitted.confirmed && !PREVIEW) setTimeout(resendIfMissing, 1500);
@@ -39945,7 +39946,12 @@ function showFrozen() {
 async function frozenCheck(byHand) {
   if (!state || !state.frozen) { clearInterval(frozenPoll); frozenPoll = null; return; }
   const st = state;
-  if (await cloudRestore(st.base)) {
+  const got = await cloudRestore(st.base);
+  if (state === st && st.frozenWhy === 'paused' && PAUSE_SEEN[st.base] === 0) { // the teacher resumed it (▶ Resume for everyone)
+    clearInterval(frozenPoll); frozenPoll = null;
+    st.frozen = false; st.frozenWhy = ''; st.pauseOk = st.pausedAt; saveState(); hideShield(); begin(st.setKey, st.period, st.name, false, 1, st.rid); return;
+  }
+  if (got) {
     const sv = store.get(st.key) || {};
     if (!sv.frozen && state === st) { clearInterval(frozenPoll); frozenPoll = null; hideShield(); begin(st.setKey, st.period, st.name, false, 1, st.rid); return; }
   }

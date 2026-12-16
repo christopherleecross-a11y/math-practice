@@ -88,7 +88,7 @@
  * Without the password the script returns nothing, so students can't see anyone's scores. After 10 wrong
  * passwords in 15 minutes it stops answering for 15 minutes. This Sheet still stores everything.
  */
-var SCRIPT_BUILD = '2026-12-16.3'; // which copy this is (Check for updates now shows it)
+var SCRIPT_BUILD = '2026-12-16.4'; // which copy this is (Check for updates now shows it)
 
 
 // Each subject gets its own tab (Geometry, Pre-Calculus, ACT Prep). Created automatically.
@@ -2288,11 +2288,30 @@ function pauseFor_(key, period) {
   const p = JSON.parse(v); if (p.periods && p.periods.length && period && p.periods.indexOf(String(period)) < 0) return 0;
   return Number(p.t) || 0;
 }
+// ▶ Resume: everyone the pause locked is unlocked (their open page notices within a few seconds)
+function resumePaused_(set) {
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const sh = progressSheet_(), last = sh.getLastRow(); if (last < 2) return 0;
+    const keys = sh.getRange(1, 1, last, 1).getValues(); let n = 0;
+    for (let i = 0; i < keys.length; i++) {
+      const k = String(keys[i][0] || '').split(':'); if (k[0] !== 'practice' || k[2] !== set) continue;
+      const row = i + 1, v = sh.getRange(row, 1, 1, 9).getValues()[0]; let x = null; try { x = JSON.parse(joinData_(v)); } catch (e) {}
+      const sv = x && x.saved; if (!sv || !sv.frozen || sv.frozenWhy !== 'paused') continue;
+      sv.pauseOk = sv.pausedAt; sv.frozen = false; sv.frozenWhy = ''; sv.leaveBase = Number(sv.tabAways) || 0; x.saved = sv;
+      const data = JSON.stringify(x), now = Date.now();
+      sh.getRange(row, 2).setNumberFormat('@').setValue(String(now));
+      sh.getRange(row, 6, 1, 4).setNumberFormat('@').setValues([[data.slice(0, CELL_MAX), data.slice(CELL_MAX, 2 * CELL_MAX), data.slice(2 * CELL_MAX, 3 * CELL_MAX), data.slice(3 * CELL_MAX)]]); pSumWrite_(sh, row, data, now);
+      n++;
+    }
+    return n;
+  } finally { lock.releaseLock(); }
+}
 function pauseSet_(d) {
   const set = String(d.set || '').replace(/[^\w\-]/g, ''); if (!set) return { ok: false, error: 'No assignment.' };
   const props = PropertiesService.getScriptProperties();
   if (d.on) props.setProperty('PAUSE_' + set, JSON.stringify({ t: Date.now(), periods: (d.periods || []).map(String), title: String(d.title || '').slice(0, 100) }));
-  else props.deleteProperty('PAUSE_' + set);
+  else { props.deleteProperty('PAUSE_' + set); resumePaused_(set); }
   return { ok: true, pauses: pauseAll_() };
 }
 
