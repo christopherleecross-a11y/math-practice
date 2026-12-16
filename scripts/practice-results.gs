@@ -88,7 +88,7 @@
  * Without the password the script returns nothing, so students can't see anyone's scores. After 10 wrong
  * passwords in 15 minutes it stops answering for 15 minutes. This Sheet still stores everything.
  */
-var SCRIPT_BUILD = '2026-12-16.1'; // which copy this is (Check for updates now shows it)
+var SCRIPT_BUILD = '2026-12-16.2'; // which copy this is (Check for updates now shows it)
 
 
 // Each subject gets its own tab (Geometry, Pre-Calculus, ACT Prep). Created automatically.
@@ -234,6 +234,7 @@ function doPost(e) {
   if (d.action === 'saveProgress' || d.action === 'loadProgress') {
     let out;
     try { out = d.action === 'saveProgress' ? saveProgress_(d) : loadProgress_(d); } catch (err) { out = { ok: false, error: String(err) }; }
+    try { if (out && out.ok) { const pz = pauseFor_(String(d.key || ''), d.period || out.period); if (pz) out.paused = pz; } } catch (e) {}
     return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
   }
   if (d.action) return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'unknown action' })).setMimeType(ContentService.MimeType.JSON); // never record a request as a submission
@@ -941,6 +942,7 @@ function setupOp_(d) {
   if (op === 'reportDone') return reportDone_(d);
   if (op === 'accList') return { ok: true, acc: accRows_().map(function (r) { return { id: r.id, period: r.period, name: r.name, acc: r.acc }; }) };
   if (op === 'accSave') return accSave_(d);
+  if (op === 'pauseSet') return pauseSet_(d);
   if (op === 'goalSave') return goalSave_(d);
   if (op === 'goalDelete') return goalDelete_(d);
   if (op === 'codesList') return codesList_();
@@ -1412,7 +1414,7 @@ function loadProgress_(d) {
   const sh = progressSheet_(), row = progressRow_(sh, key);
   if (!row) return { ok: true, data: null };
   const v = sh.getRange(row, 1, 1, 9).getValues()[0];
-  return { ok: true, updated: Number(v[1]) || 0, data: joinData_(v) || null };
+  return { ok: true, updated: Number(v[1]) || 0, data: joinData_(v) || null, period: String(v[2] || '') };
 }
 
 
@@ -1630,8 +1632,8 @@ function dashboard_(d) {
     });
   }
   let lateDays = {}; try { accRows_().forEach(function (r) { const a = accClean_(r.acc); if (a.late) { if (r.id) lateDays['id:' + r.id] = a.late; lateDays[r.period + '\n' + normName_(r.name)] = a.late; } }); } catch (e) {}
-  let practice = [], goals = []; try { practice = practiceRows_(since); goals = goalRows_(); } catch (e) {}
-  return { ok: true, v: 11, visits: visits, results: results, progress: progress, posted: posted, roster: roster, dues: dues, lateDays: lateDays, practice: practice, goals: goals, now: Date.now() };
+  let practice = [], goals = [], pauses = {}; try { practice = practiceRows_(since); goals = goalRows_(); pauses = pauseAll_(); } catch (e) {}
+  return { ok: true, v: 11, visits: visits, results: results, progress: progress, posted: posted, roster: roster, dues: dues, lateDays: lateDays, practice: practice, goals: goals, pauses: pauses, now: Date.now() };
 }
 // Due dates of assignments posted to Classroom from this Sheet: { "<assignment key>\n<period>": due time in ms }.
 // Postings made before this version have no Due cell yet: those are looked up in Classroom once (a few per load) and saved.
@@ -1955,7 +1957,9 @@ function unlockStudent_(d) {
     if (!row) return { ok: false, error: 'not found' };
     const v = sh.getRange(row, 1, 1, 9).getValues()[0], x = JSON.parse(joinData_(v)), sv = x.saved || {};
     if (!sv.frozen) return { ok: true, already: true };
-    sv.frozen = false; sv.leaveBase = Number(sv.tabAways) || 0; sv.unlocks = (Number(sv.unlocks) || 0) + 1; x.saved = sv;
+    if (sv.frozenWhy === 'paused') sv.pauseOk = sv.pausedAt; // let this student past the teacher's pause
+    if (sv.frozenWhy === 'class') sv.unlockUntil = Date.now() + 50 * 60000;
+    sv.frozen = false; sv.frozenWhy = ''; sv.leaveBase = Number(sv.tabAways) || 0; sv.unlocks = (Number(sv.unlocks) || 0) + 1; x.saved = sv;
     const data = JSON.stringify(x), now = Date.now();
     sh.getRange(row, 2).setNumberFormat('@').setValue(String(now));
     sh.getRange(row, 6, 1, 4).setNumberFormat('@').setValues([[data.slice(0, CELL_MAX), data.slice(CELL_MAX, 2 * CELL_MAX), data.slice(2 * CELL_MAX, 3 * CELL_MAX), data.slice(3 * CELL_MAX)]]); pSumWrite_(sh, row, data, now);
@@ -2264,6 +2268,28 @@ function goalDelete_(d) {
   const ids = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]); }), at = ids.indexOf(String(d.id || ''));
   if (at >= 0) sh.deleteRow(at + 2);
   return { ok: true, goals: goalRows_() };
+}
+
+/* ---------- ⏸ Pause an assignment (Results dashboard): everyone who hasn't turned it in is paused until the teacher unlocks them ----------
+   Script property PAUSE_<set key> = { t, periods }. Every progress load/save answers with "paused" when it applies; the student's page
+   locks (why 'paused'). Unlock (dashboard or PIN) lets that student past this pause (pauseOk = t). Resume removes the pause for all. */
+function pauseAll_() {
+  const props = PropertiesService.getScriptProperties().getProperties(), out = {};
+  Object.keys(props).forEach(function (k) { if (k.indexOf('PAUSE_') === 0) { try { out[k.slice(6)] = JSON.parse(props[k]); } catch (e) {} } });
+  return out;
+}
+function pauseFor_(key, period) {
+  const set = key.split(':')[2]; if (!set) return 0;
+  const v = PropertiesService.getScriptProperties().getProperty('PAUSE_' + set); if (!v) return 0;
+  const p = JSON.parse(v); if (p.periods && p.periods.length && period && p.periods.indexOf(String(period)) < 0) return 0;
+  return Number(p.t) || 0;
+}
+function pauseSet_(d) {
+  const set = String(d.set || '').replace(/[^\w\-]/g, ''); if (!set) return { ok: false, error: 'No assignment.' };
+  const props = PropertiesService.getScriptProperties();
+  if (d.on) props.setProperty('PAUSE_' + set, JSON.stringify({ t: Date.now(), periods: (d.periods || []).map(String), title: String(d.title || '').slice(0, 100) }));
+  else props.deleteProperty('PAUSE_' + set);
+  return { ok: true, pauses: pauseAll_() };
 }
 
 function myAcc_(d) {
