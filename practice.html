@@ -38163,11 +38163,25 @@ function guideQs(qs, opt = { key: true }) {
   let out = '';
   qs.forEach((q, i) => {
     let h = `<div class="q"><div class="n">${i + 1}.${q.bonus ? ' <span class="bonus">★ Bonus</span>' : ''} <span class="topic">${esc(q.topic || '')}</span></div>` + img(textCanvas(q.stem, W), W);
-    if (q.draw) { try { const cv = q.size ? makeCanvas(q.size[0], q.size[1]) : makeCanvas(560, 300); q.draw(cv); h += img(cv, Math.min(q.size ? q.size[0] : 560, 520)); } catch (e) {} }
+    const D = opt.drawings || {};
+    if (q.draw) { try {
+      const L = (D[String(i)] || []).length && D['L' + i] ? D['L' + i] : null; // the student's marks on the figure: draw it at the size they drew on
+      const cv = L ? makeCanvas(L[0], L[1]) : q.size ? makeCanvas(q.size[0], q.size[1]) : makeCanvas(560, 300); if (L) cv._stack = L[2];
+      q.draw(cv); if (L) paintStrokes(cv._ctx, D[String(i)], L[0], L[1]);
+      h += img(cv, Math.min(L ? L[0] : q.size ? q.size[0] : 560, 520)); } catch (e) {} }
     if (q.mode !== 'fr' && Array.isArray(q.choices)) h += '<div class="ch">' + q.choices.map((c, j) => `<div class="c${opt.key && j === q.answer ? ' right' : ''}"><b>${LETTERS[j]}.</b>${img(textCanvas(c, 520, '17px "Times New Roman", Times, serif', 24))}</div>`).join('') + '</div>';
     const ans = q.mode === 'fr' && q.fr ? q.fr.display : Array.isArray(q.choices) ? `${LETTERS[q.answer]}. ${q.choices[q.answer]}` : '';
     if (opt.mine) { const a = opt.mine[i], none = a == null || a === '' || (Array.isArray(a) && !a.some((x) => x != null && x !== ''));
       const ok = !none && isCorrect(q, a);
+      const typed = (opt.work ? (Array.isArray(opt.work[i]) ? opt.work[i] : opt.work[i] ? [String(opt.work[i])] : []) : []).map(String).filter((l) => l.trim());
+      const pad = D['w' + i] || [];
+      if (typed.length || pad.length) {
+        let wk = '<div class="wk"><b>Your work</b>';
+        if (typed.length) wk += mathReady ? typed.map((l) => `<math-field read-only class="mline ro" style="display:block;font-size:18px;background:transparent;border:0">${esc(l)}</math-field>`).join('') // shown the way they typed it
+          : nodeHtml(textCanvas(typed.map((l) => { try { return latexToText(l); } catch { return l; } }).join('\n'), W - 60, '17px "Times New Roman", Times, serif', 24));
+        if (pad.length) { try { const PL = D['Lw' + i] || PAD, c = makeCanvas(PL[0], PL[1]); paintGrid(c); paintStrokes(c._ctx, pad, PL[0], PL[1]); wk += img(c, Math.min(PL[0], 520)); } catch (e) {} }
+        h += wk + '</div>';
+      }
       h += `<div class="mine${none ? '' : ok ? ' ok' : ' no'}"><b>${none ? 'You left this blank.' : ok ? '✓ Your answer:' : '✗ Your answer:'}</b> ${none ? '' : nodeHtml(textCanvas(answerText(q, a).trim(), W - 120, '17px "Times New Roman", Times, serif', 24))}</div>`; }
     if (ans && opt.key) h += `<div class="ans"><b>Answer:</b> ${nodeHtml(textCanvas(ans, W - 80, '17px "Times New Roman", Times, serif', 24))}</div>`;
     if (q.solution && opt.key) h += `<div class="sol"><b>Solution</b>${nodeHtml(solNode(q.solution))}</div>`;
@@ -38180,7 +38194,8 @@ const GUIDE_CSS = `.q{border-top:1px solid #bbb;padding:12px 0 10px;break-inside
     .ch{margin:6px 0 0 6px} .c{display:flex;gap:6px;align-items:flex-start;margin:2px 0} .c b{font-family:Arial,sans-serif;min-width:20px} .c.right b{color:#2e7d32}
     .ans,.mine{display:flex;gap:8px;align-items:center;margin:8px 0 0;font-family:Arial,sans-serif;flex-wrap:wrap} .ans b,.mine.ok b{color:#2e7d32} .mine.no b{color:#b3261e} .mine b{color:#555}
     .sol{margin:6px 0 0;padding:6px 10px;background:#f6f6f2;border-left:3px solid #2e7d32;white-space:pre-wrap;font-family:Arial,sans-serif;font-size:14px} .sol b{display:block;font-size:12px;color:#555;margin-bottom:2px}
-    .sol .sol{border:0;padding:0;margin:0;background:none}`;
+    .sol .sol{border:0;padding:0;margin:0;background:none}
+    .wk{margin:8px 0 0;padding:6px 10px;background:#f4f6fb;border-left:3px solid #6b7da8;font-family:Arial,sans-serif} .wk b{display:block;font-size:12px;color:#555;margin-bottom:4px}`;
 function printStudyGuide() {
   if (!state || !state.qs) return;
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -38823,8 +38838,8 @@ async function refViewScreen() {
     if (!any) { mode = 'q'; note = real ? 'You didn’t answer anything on this review, so here are its questions.' : 'Students see their own answers on this review here (marked right or wrong). This preview has none, so it shows the questions.'; }
   }
   const showKey = mode === 'key' || (mode === 'own' && saved.submitted && CONFIG.SHOW_SOLUTIONS !== false);
-  const html = guideQs(qs, { key: showKey, mine: mode === 'own' ? saved.answers || [] : null });
-  const what = mode === 'key' ? 'Answers and worked solutions' : mode === 'own' ? (showKey ? 'Your answers, marked, with the worked solutions' : 'Your answers, marked right (✓) or wrong (✗)') : 'The questions';
+  const html = guideQs(qs, { key: showKey, mine: mode === 'own' ? saved.answers || [] : null, work: mode === 'own' ? store.get(key + ':work') || {} : null, drawings: mode === 'own' ? store.get(key + ':draw') || {} : null });
+  const what = mode === 'key' ? 'Answers and worked solutions' : mode === 'own' ? (showKey ? 'Your answers and work, marked, with the worked solutions' : 'Your answers and work, marked right (✓) or wrong (✗)') : 'The questions';
   app.innerHTML = '';
   app.append(el('style', {}, GUIDE_CSS + ' body.refview .rv{font:15px/1.4 "Times New Roman",Times,serif;color:#1d1d1b} body.refview .rv img{max-width:100%;height:auto}'),
     el('div', { class: 'small', style: 'margin:0 0 6px' }, what + ' · ' + qs.length + ' questions. Nothing here is graded or saved.'),
@@ -44359,6 +44374,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-16', text: '📄 Review beside the test, “Their own completed review”: students now also see their Show-your-work lines (as they typed them) and anything they drew, on the figures and on the work pad, for every question.' },
   { date: '2026-12-16', text: '3.1 “Identify all pairs of a type”: the angles are now numbered a few different ways, so the 📘 Worked example can show the same kind of pair as the student’s question (before, a student asked about consecutive interior angles never saw a consecutive interior example).', subjects: ['geometry'] },
   { date: '2026-12-16', text: 'Build an assignment: new 📄 Review beside the test. Paste a review’s student link and pick what it shows: the student’s own completed review (their answers marked ✓/✗), their version with answers and worked solutions, or the questions only. Students get a 📄 Review button that opens it on one side of the screen with the test on the other; Lockdown mode doesn’t count it as leaving.' },
   { date: '2026-12-16', text: 'Fixed: an assignment with Worked example checked but not Video showed students the 🎬 Video button anyway. Now they only get the Homework help parts you checked (this fixes assignments you already posted, too).' },
@@ -44521,7 +44537,7 @@ function helpScreen(open) {
         [B('✏️ Write a question'), ' (above the list): your own question, as multiple choice, a typed number, a typed expression (any equal form counts), or typed words, with an optional picture and solution. For new numbers for each student, give letters a range (a from 6 to 12) and write {a} in the question; {= a*b} or {= sqrt(a^2+b^2)} puts in a worked-out value. Preview it, Save it, and it shows in the section you picked (or under ✏️ My questions) with a ✏️ Edit button. Add it to assignments like any other question.'],
         [B('Find a topic: '), 'type it in the search box above the list of question types (for example, “vertical and horizontal lines” or “9.4”). Only the matching question types show; clear the box to see everything again.'],
         ['Choose the settings above the list: tries per question, attempts, ', B('Lockdown mode'), ' (for tests), ', B('Homework help'), ' (hints, worked examples, videos, TI-Nspire steps, AI mistake help, and notes — pick any of them, and leave it off for tests), and the Desmos calculator.'],
-        [B('📄 Review beside the test'), ' (Build an assignment): paste the review’s student link and pick what students see: their own completed review (answers marked ✓/✗; the worked solutions too if they turned it in), their version with answers and worked solutions, or the questions only. They open it with the 📄 Review button; it sits beside the test, and Lockdown mode doesn’t count it as leaving. Nothing on the review side is graded or saved.'],
+        [B('📄 Review beside the test'), ' (Build an assignment): paste the review’s student link and pick what students see: their own completed review (answers marked ✓/✗, their typed work and drawings; the worked solutions too if they turned it in), their version with answers and worked solutions, or the questions only. They open it with the 📄 Review button; it sits beside the test, and Lockdown mode doesn’t count it as leaving. Nothing on the review side is graded or saved.'],
         [B('⏸ Pause it'), ' (an assignment on the Results dashboard): locks out everyone who hasn’t turned it in, at school or at home, until you unlock them (Unlock in the Locked list, or your PIN on their Chromebook). Pick a period first to pause just that period. ▶ Resume for everyone undoes it.'],
         [B('🎯 Mastery mode'), ' (like IXL’s SmartScore): pick a goal of 80, 90 or 100. Students get one question at a time, made fresh from the question types you chose, and a SmartScore that rises with right answers (more slowly past 70 and 90) and drops with misses. After a miss they see the worked solution. Reaching the goal is 100%; turning it in short of it is the SmartScore ÷ the goal.'],
         ['Click ', B('Try it as a student'), ' to see exactly what students will get. Nothing you do there is graded. Its ', B('🖨 Study guide with solutions'), ' button makes a printable page of every question with its answer and worked solution (with Same questions for everyone, it matches what the class gets).'],
