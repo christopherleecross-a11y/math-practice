@@ -36129,12 +36129,12 @@ for (const id of Object.keys(TEMPLATES)) { const make = TEMPLATES[id]; TEMPLATES
   if (at >= 0) QUESTION_TYPES.splice(at + 1, 0, { id, subject, section, label, desc, nspire: true });
 });
 const MYQ = {}, myqImgs = {}; let MYQ_LOADED = false, MYQ_P = null; // your own questions (✏️ Write a question): id → definition
-function loadCustom() {
-  const mix = new URLSearchParams(location.search).get('mix');
-  if (!mix) return;
+function loadCustom(src = location.search, asKey = false) { // asKey: just register this link's assignment and return its key
+  const mix = new URLSearchParams(src).get('mix');
+  if (!mix) return null;
   const items = mixItems(mix);
-  if (!items.length) return;
-  const q = new URLSearchParams(location.search);
+  if (!items.length) return null;
+  const q = new URLSearchParams(src);
   const title = (q.get('title') || 'Custom Practice').slice(0, 80);
   const subject = SUBJECTS[q.get('subject')] ? q.get('subject') : (QUESTION_TYPES.find((t) => t.id === items[0][0]) || {}).subject || 'geometry';
   const shuffleQs = q.get('order') === 'mixed';
@@ -36145,9 +36145,11 @@ function loadCustom() {
   const actKind = ['topic', 'quiz', 'test'].includes(q.get('act')) && SUBJECTS.act ? q.get('act') : null, timeLimit = Math.max(0, Math.min(180, Math.floor(+q.get('time') || 0))) || undefined;
   const ref = (q.get('ref') || '').slice(0, 6000), refv = ['own', 'key', 'q'].includes(q.get('refv')) ? q.get('refv') : 'key';
   const leaveLimit = q.has('leave') ? Math.max(0, Math.min(20, Math.floor(+q.get('leave') || 0))) : undefined;
-  CUSTOM_KEY = customKeyFor(q);
+  const fix = (q.get('fix') || '').slice(0, 8000), fixback = [25, 50, 75, 100].includes(+q.get('fixback')) ? +q.get('fixback') : 50;
+  const KEY = customKeyFor(q); if (!asKey) CUSTOM_KEY = KEY;
   const lockdown = q.get('lock') !== '0', mastery = [80, 90, 100].includes(+q.get('mastery')) ? +q.get('mastery') : 0;
-  SETS[CUSTOM_KEY] = { ...(actKind ? { act: actKind } : {}), ...(timeLimit ? { time: timeLimit } : {}), subject, title, items, shuffle: shuffleQs, mix, custom: true, mastery, retries, checks, bonusPct: bonusPctOf(q), attempts, lockdown, same, sameShort, hints, more, desmos, ref, refv, shareWork, leaveLimit, redo, gen: q.get('g') === '2' ? 2 : undefined, picks: same ? picksOf(q) : undefined };
+  SETS[KEY] = { fix, fixback, ...(actKind ? { act: actKind } : {}), ...(timeLimit ? { time: timeLimit } : {}), subject, title, items, shuffle: shuffleQs, mix, custom: true, mastery, retries, checks, bonusPct: bonusPctOf(q), attempts, lockdown, same, sameShort, hints, more, desmos, ref, refv, shareWork, leaveLimit, redo, gen: q.get('g') === '2' ? 2 : undefined, picks: same ? picksOf(q) : undefined };
+  return KEY;
 }
 loadCustom();
 // a link with your own questions (cq…): get them from your Sheet first, then make the assignment and open the page
@@ -36822,6 +36824,8 @@ const settingBase = (setKey, name) => {
   if (name === 'same') return !!CONFIG.SAME_FOR_EVERYONE;
   if (name === 'hints') return !!CONFIG.HINTS;
   if (name === 'desmos') return !!CONFIG.DESMOS;
+  if (name === 'fix') return ''; // 🔁 test corrections: the test's student link
+  if (name === 'fixback') return 50;
   if (name === 'ref') return ''; // 📄 a review students can open beside a test (its student link's settings)
   if (name === 'refv') return 'key';
   if (name === 'more') return !!CONFIG.MORE;
@@ -37574,7 +37578,14 @@ async function begin(setKey, period, name, teacher, teacherAttempt = 1, rid = nu
   const meta = teacher ? { attempt: teacherAttempt, scores: [] } : store.get(base + ':meta') || { attempt: 1, scores: [] };
   const attempt = Math.min(meta.attempt, attempts);
   const key = attempt > 1 ? `${base}:a${attempt}` : base;
-  const { qs, version, seedStr } = generate(setKey, period, (!teacher && meta.seedSid) || sid, attempt); // seedSid: work carried over from a typed name keeps its questions
+  let { qs, version, seedStr } = generate(setKey, period, (!teacher && meta.seedSid) || sid, attempt); // seedSid: work carried over from a typed name keeps its questions
+  let fixInfo = null;
+  if (setting(setKey, 'fix')) { // 🔁 test corrections: new versions of the questions this student missed on the test
+    app.innerHTML = ''; app.append(el('div', { class: 'card' }, 'Finding the questions you missed on the test…'));
+    fixInfo = await fixPrepare(setKey, period, sid, seedStr, teacher || PREVIEW);
+    if (fixInfo.err) { app.innerHTML = ''; app.append(el('div', { class: 'card' }, el('h2', { style: 'margin-top:0' }, fixInfo.none ? 'Nothing to correct' : 'Not yet'), el('p', {}, fixInfo.err))); return; }
+    qs = fixInfo.qs; delete fixInfo.qs;
+  }
   const sig = qs.map(qSig);
   const saved = teacher ? {} : store.get(key) || {};
   if (!teacher) remapSaved(key, saved, sig);
@@ -37600,6 +37611,7 @@ async function begin(setKey, period, name, teacher, teacherAttempt = 1, rid = nu
     frozen: !teacher && !saved.submitted && !!saved.frozen, frozenWhy: saved.frozenWhy || '', unlockUntil: saved.unlockUntil || 0, pausedAt: saved.pausedAt || 0, pauseOk: saved.pauseOk || 0, leaveBase: saved.leaveBase || 0, unlocks: saved.unlocks || 0,
     tries, status: { ...(saved.status || {}), ...Object.fromEntries(Object.keys(carried).map((i) => [i, 'kept'])) }, carry: carried, history: saved.history || {}, flash: {}, ai: (!teacher && saved.ai) || {}, proofShown: {},
     drawings: (!teacher && store.get(key + ':draw')) || {}, drawOn: {}, work: (!teacher && store.get(key + ':work')) || {} };
+  if (fixInfo) state.fix = fixInfo;
   if (!teacher && setting(setKey, 'mastery')) masteryInit(saved);
   if (!teacher && !PREVIEW && state.frozen && state.frozenWhy === 'paused' && PAUSE_SEEN[base] === 0) { state.frozen = false; state.frozenWhy = ''; state.pauseOk = state.pausedAt; } // the teacher resumed it
   if (!teacher && !PREVIEW && !state.submitted && !state.frozen && PAUSE_SEEN[base] && state.pauseOk !== PAUSE_SEEN[base]) { state.frozen = true; state.frozenWhy = 'paused'; state.pausedAt = PAUSE_SEEN[base]; }
@@ -37648,6 +37660,40 @@ function watermarkCss() {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><text x="${w / 2}" y="${h / 2 + 5}" text-anchor="middle" ` +
     `transform="rotate(-20 ${w / 2} ${h / 2})" font-family="Arial, sans-serif" font-size="14" font-weight="700" fill="#1d1d1b" fill-opacity="0.09">${esc}</text></svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+/* ---------- 🔁 Test corrections ----------
+   A link made in Build an assignment from a test's link (fix=<the test's link settings>, fixback=25|50|75|100). Each student
+   gets new versions of only the questions they missed on the test (found from their saved test, on this Chromebook or the
+   Sheet). Each one they get right earns back fixback% of the points they lost on it; what's sent to Results is the new test
+   score, so it can go straight into the gradebook. */
+async function fixPrepare(setKey, period, sid, seedStr, preview) {
+  const tKey = loadCustom(setting(setKey, 'fix'), true);
+  if (!tKey || !SETS[tKey]) return { err: 'This corrections link is missing its test. Ask your teacher for a new link.' };
+  const tBase = `practice:${CONFIG.SALT}:${tKey}:${period}:${sid}`;
+  if (!preview && CONFIG.SCRIPT_URL) { const q0 = cloudQuiet; cloudQuiet = true; try { await cloudRestore(tBase); } catch {} cloudQuiet = q0; }
+  const meta = store.get(tBase + ':meta') || { attempt: 1 };
+  let att = Math.max(1, meta.attempt || 1), key = att > 1 ? `${tBase}:a${att}` : tBase, saved = store.get(key) || {};
+  if (!saved.submitted && att > 1) { att--; key = att > 1 ? `${tBase}:a${att}` : tBase; saved = store.get(key) || {}; }
+  if (!preview && !saved.submitted) return { err: `Turn in “${SETS[tKey].title}” first. Then open this link to correct the questions you missed. (If you turned it in on another Chromebook and see this, ask ${CONFIG.TEACHER_NAME}.)` };
+  const g = generate(tKey, period, (!preview && meta.seedSid) || sid, att), sv = JSON.parse(JSON.stringify(saved));
+  Object.keys(sv.tries || {}).forEach((i) => { if (sv.tries[i] > 0 && g.qs[i]) g.qs[i] = regenQuestion(g.seedStr, g.qs[i], +i, sv.tries[i]); });
+  const miss = [];
+  g.qs.forEach((q, i) => { if (q.bonus) return; const sc = preview ? 0 : scoreOf(q, (sv.answers || [])[i]); if (sc < 1) miss.push({ i, q, lost: 1 - sc }); });
+  if (!miss.length) return { none: true, err: `You didn’t miss any questions on “${SETS[tKey].title}”, so there’s nothing to correct. 🎉` };
+  const nReg = g.qs.filter((q) => !q.bonus).length || 1;
+  return { qs: miss.map((m, k) => regenQuestion(seedStr, m.q, k, 100)), lost: miss.map((m) => m.lost), from: miss.map((m) => m.i + 1),
+    score: saved.submitted ? Number(saved.submitted.score) || 0 : 0, total: saved.submitted ? Number(saved.submitted.total) || nReg : nReg, title: SETS[tKey].title, back: setting(setKey, 'fixback'), preview: !!preview };
+}
+const fixPct = (F, sc) => Math.round((100 * sc) / (F.total || 1));
+function fixNewScore(F, pts) { return Math.min(F.total, Math.round(100 * (F.score + (F.back / 100) * pts.reduce((a, p, i) => a + (F.lost[i] || 0) * Math.min(1, p || 0), 0))) / 100); }
+function fixCard() {
+  const F = state.fix, best = F.score + (F.back / 100) * F.lost.reduce((a, b) => a + b, 0);
+  const done = state.submitted;
+  return el('div', { class: 'card' },
+    el('div', { style: 'font-weight:700;font-size:1.1em' }, `🔁 Corrections for “${F.title}”`),
+    F.preview ? el('p', { class: 'small', style: 'margin:6px 0 0;color:#8a6d0f' }, 'Preview: this shows a new version of every test question. Each student gets only the ones they missed.') : '',
+    el('p', { style: 'margin:6px 0 0' }, `These are new versions of the ${F.lost.length} question${F.lost.length === 1 ? '' : 's'} you missed (test question${F.lost.length === 1 ? '' : 's'} ${F.from.join(', ')}). Each one you get right earns back ${F.back}% of the points you lost on it.`),
+    el('p', { style: 'margin:6px 0 0;font-weight:600' }, done ? `Your test score: ${fixPct(F, F.score)}% → ${fixPct(F, done.score)}%` : `Your test score now: ${fixPct(F, F.score)}%. Get them all right: ${fixPct(F, best)}%.`));
 }
 /* ---------- 🎯 Mastery mode (like IXL's SmartScore) ----------
    A built assignment with mastery=80|90|100: one question at a time, made fresh from the assignment's question types.
@@ -38284,6 +38330,7 @@ function render() {
   const W = contentWidth();
   if (submitted) { app.append(resultsCard()); if (SETS[state.setKey] && SETS[state.setKey].act) app.append(actResults()); if (state.mastery) return; }
   if (state.mastery) app.append(masteryCard());
+  if (state.fix) app.append(fixCard());
   if (teacher) app.append(el('div', { class: 'card' }, el('button', { class: 'btn secondary', type: 'button', style: 'float:right;margin:0;padding:4px 12px;font-size:14px', onclick: () => printStudyGuide() }, '🖨 Print with solutions'), el('strong', {}, 'Answer key'), el('p', { class: 'small' }, `Version ${state.version}. This is exactly what this student sees.`)));
   // long assignments: the first questions right away, the rest a few at a time so the page is usable at once on a slow Chromebook
   const RENDER_ID = (render._id = (render._id || 0) + 1), first = qs.length > 16 ? 10 : qs.length;
@@ -39643,9 +39690,10 @@ async function submit() {
   const bp = setting(state.setKey, 'bonusPct'), nReg = state.qs.filter((q) => !q.bonus).length;
   const bonus = state.qs.reduce((a, q, i) => a + (q.bonus ? bp * pts[i] : 0), 0); // percentage points earned
   const score = state.qs.some(isBonus) ? Math.round(100 * (state.qs.reduce((a, q, i) => a + (q.bonus ? 0 : pts[i]), 0) + (bonus / 100) * (nReg || 1))) / 100 : pts.reduce((a, b) => a + b, 0);
-  state.submitted = { score, total: nReg || 1, at: Date.now(), saveStatus: 'wait', ...(state.qs.some(isBonus) ? { bonus } : {}), pts: pts.map((x) => (x >= 1 ? 'c' : x > 0 ? 'p' : 'x')).join('') }; // pts: right/partly/missed per question, for the student's My skills and Missed questions
+  const fixed = state.fix ? { score: fixNewScore(state.fix, pts), total: state.fix.total, fix: { was: state.fix.score, right: pts.filter((x) => x >= 1).length, of: pts.length } } : null; // corrections: the new test score
+  state.submitted = { score, total: nReg || 1, ...(fixed || {}), at: Date.now(), saveStatus: 'wait', ...(state.qs.some(isBonus) ? { bonus } : {}), pts: pts.map((x) => (x >= 1 ? 'c' : x > 0 ? 'p' : 'x')).join('') }; // pts: right/partly/missed per question, for the student's My skills and Missed questions
   saveState();
-  state.meta.scores[state.attempt - 1] = score;
+  state.meta.scores[state.attempt - 1] = state.submitted.score;
   store.set(state.base + ':meta', state.meta);
   render(); window.scrollTo(0, 0);
   hideShield();
@@ -44439,6 +44487,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-16', text: 'Build an assignment: new 🔁 Test corrections. Open a test in the builder (or paste its Classroom link there) and copy its corrections link. Each student gets new versions of only the questions they missed; each one they get right earns back 25–100% (you pick) of the points they lost. Results shows the new test score, ready for your gradebook.' },
   { date: '2026-12-16', text: 'Classes & roster: a new 🗓 Starting a new semester checklist (new Classroom classes, refresh the roster, move students, nicknames, accommodations, code slips), with a button for each step. Results dashboard: the Show menu now picks This semester, Last semester, or Whole school year (it starts on this semester; nothing is deleted).' },
   { date: '2026-12-16', text: '📄 Review beside the test, “Their own completed review”: students now also see their Show-your-work lines (as they typed them) and anything they drew, on the figures and on the work pad, for every question.' },
   { date: '2026-12-16', text: '3.1 “Identify all pairs of a type”: the angles are now numbered a few different ways, so the 📘 Worked example can show the same kind of pair as the student’s question (before, a student asked about consecutive interior angles never saw a consecutive interior example).', subjects: ['geometry'] },
@@ -44604,6 +44653,7 @@ function helpScreen(open) {
         [B('Find a topic: '), 'type it in the search box above the list of question types (for example, “vertical and horizontal lines” or “9.4”). Only the matching question types show; clear the box to see everything again.'],
         ['Choose the settings above the list: tries per question, attempts, ', B('Lockdown mode'), ' (for tests), ', B('Homework help'), ' (hints, worked examples, videos, TI-Nspire steps, AI mistake help, and notes — pick any of them, and leave it off for tests), and the Desmos calculator.'],
         [B('📄 Review beside the test'), ' (Build an assignment): paste the review’s student link and pick what students see: their own completed review (answers marked ✓/✗, their typed work and drawings; the worked solutions too if they turned it in), their version with answers and worked solutions, or the questions only. They open it with the 📄 Review button; it sits beside the test, and Lockdown mode doesn’t count it as leaving. Nothing on the review side is graded or saved.'],
+        [B('🔁 Test corrections'), ' (Build an assignment, under the student link): after a test, paste the test’s Classroom link (it’s filled in when you open the test in the builder), pick how much they earn back (25–100% of the missed points), and post the corrections link. Each student gets new versions of only the questions they missed. Results lists it as “<test> – Corrections” with each student’s new test score. A student who hasn’t turned in the test is told to do that first.'],
         [B('🗓 New semester'), ': Classes & roster has a checklist of what to do when a semester starts, with a button for each step. The Results dashboard’s Show menu picks This semester (the default), Last semester, Whole school year, or the last 30 or 90 days. Fall is July–December and spring is January–June; other semesters’ results are only hidden, never deleted.'],
         [B('⏸ Pause it'), ' (an assignment on the Results dashboard): locks out everyone who hasn’t turned it in, at school or at home, until you unlock them (Unlock in the Locked list, or your PIN on their Chromebook). Pick a period first to pause just that period. ▶ Resume for everyone undoes it.'],
         [B('🎯 Mastery mode'), ' (like IXL’s SmartScore): pick a goal of 80, 90 or 100. Students get one question at a time, made fresh from the question types you chose, and a SmartScore that rises with right answers (more slowly past 70 and 90) and drops with misses. After a miss they see the worked solution. Reaching the goal is 100%; turning it in short of it is the SmartScore ÷ the goal.'],
@@ -45869,13 +45919,40 @@ function builder() {
     el('label', {}, 'With the answer key and solutions'), shareA, copyOf(shareA, 'Copy link with answers'),
     el('label', { style: 'margin-top:10px' }, 'Questions only (no answers)'), shareQ, copyOf(shareQ, 'Copy questions-only link'),
     el('p', { class: 'small' }, 'Don’t post these in Google Classroom. A student who adds “view” to their own link gets nothing; the share links have a code made from your settings.'));
+  // 🔁 Test corrections link for this assignment
+  const fixIn = el('input', { type: 'text', readonly: '', style: 'width:100%' });
+  const fixSrc = el('input', { type: 'text', placeholder: 'Paste the test’s student link from Google Classroom', style: 'width:100%' }); let fixSrcTyped = false;
+  fixSrc.addEventListener('input', () => { fixSrcTyped = !!fixSrc.value.trim(); fixUpd(); });
+  const fixBackSel = el('select', { style: 'width:auto' }, ...[25, 50, 75, 100].map((n) => el('option', { value: String(n) }, n + '%'))); fixBackSel.value = '50';
+  const fixHelpIn = el('input', { type: 'checkbox', style: 'width:20px;height:20px' }); fixHelpIn.checked = true;
+  const fixTriesSel = el('select', { style: 'width:auto' }, el('option', { value: '0' }, 'One try'), el('option', { value: '1' }, '1 more try after a miss'), el('option', { value: '2' }, '2 more tries after a miss')); fixTriesSel.value = '1';
+  const fixLink = () => {
+    let u; try { u = new URL((fixSrcTyped ? fixSrc.value : linkIn.value).trim()); } catch { return ''; } if (!u.searchParams.get('mix')) return '';
+    const t = new URL(u.origin + u.pathname), keep = ['mix', 'subject', 'order', 'same', 'sshort', 'cq'];
+    keep.forEach((k) => { if (u.searchParams.has(k)) t.searchParams.set(k, u.searchParams.get(k)); });
+    t.searchParams.set('title', ((u.searchParams.get('title') || 'Test') + ' – Corrections').slice(0, 80));
+    t.searchParams.set('fix', u.search.slice(1)); t.searchParams.set('fixback', fixBackSel.value); t.searchParams.set('lock', '0');
+    if (+fixTriesSel.value) t.searchParams.set('retries', fixTriesSel.value);
+    if (fixHelpIn.checked) t.searchParams.set('hints', 'env');
+    return t.toString();
+  };
+  const fixUpd = () => { if (!fixSrcTyped) fixSrc.value = linkIn.value; fixIn.value = fixLink(); };
+  [fixBackSel, fixTriesSel].forEach((x) => x.addEventListener('change', fixUpd)); fixHelpIn.addEventListener('change', fixUpd);
+  const fixBox = el('details', { style: 'margin-top:10px' }, el('summary', {}, '🔁 Test corrections for this assignment'),
+    el('p', { class: 'small' }, 'After students turn this in, post this second link. Each student gets new versions of only the questions they missed. Each one they get right earns back part of the points they lost, and Results shows their new test score (so it can go straight into your gradebook). Students who missed nothing are told there’s nothing to correct.'),
+    el('div', { style: 'display:flex;gap:16px;flex-wrap:wrap;align-items:center;margin:6px 0' },
+      el('label', { style: 'display:flex;gap:6px;align-items:center;font-weight:400;margin:0' }, 'Earn back', fixBackSel, 'of the missed points'),
+      el('label', { style: 'display:flex;gap:6px;align-items:center;font-weight:400;margin:0' }, fixTriesSel),
+      el('label', { style: 'display:flex;gap:6px;align-items:center;font-weight:400;margin:0' }, fixHelpIn, 'Homework help (worked example, notes, video)')),
+    el('label', {}, 'The test’s student link'), fixSrc, el('div', { class: 'small', style: 'margin:2px 0 8px' }, 'Already posted the test? Paste the exact link students used (from Google Classroom), so the corrections find their questions.'),
+    el('label', {}, 'Corrections link (post this in Google Classroom)'), fixIn, copyOf(fixIn, 'Copy corrections link'));
   const out = el('div', { class: 'card' },
     el('div', {}, 'Total questions: ', totalEl), msg,
     el('label', {}, 'Student link (post this in Google Classroom)'), linkIn, pickedNote, copyBtn,
     classroomAssignBox(() => linkIn.value, () => titleIn.value.trim() || 'Custom Practice', () => built()),
     el('p', { class: 'small', style: 'margin-top:14px' }, tryLink, ' · ', keyLink, ' · ', el('a', { href: '#', onclick: (e) => { e.preventDefault(); const k = linkIn.value && registerCustomUrl(linkIn.value); if (k) { printScreen(k); window.scrollTo(0, 0); } } }, 'Print it')),
     el('details', { style: 'margin-top:10px' }, el('summary', { class: 'small' }, 'Make it a permanent menu item (optional)'),
-      el('p', { class: 'small' }, 'Paste this line inside SETS near the top of practice.html to add it to the assignment menu:'), codeOut), shareBox);
+      el('p', { class: 'small' }, 'Paste this line inside SETS near the top of practice.html to add it to the assignment menu:'), codeOut), shareBox, fixBox);
   app.append(out);
   [titleIn, subjSel, orderSel, retriesIn, checksIn, attemptsIn, leaveIn, bonusPctIn].forEach((x) => x.addEventListener('input', update));
   lockIn.addEventListener('change', update); masterySel.addEventListener('change', update);
@@ -45994,6 +46071,7 @@ function builder() {
     pickedNote.style.display = pkOn ? '' : 'none';
     const url = location.origin + location.pathname + '?' + q.toString();
     linkIn.value = url; tryLink.href = url + '&preview=1'; keyLink.href = url + '&teacher=1'; shareA.value = shareLink(url, true); shareQ.value = shareLink(url, false);
+    try { fixUpd(); } catch {}
     if (changedNow && editId) { clearTimeout(remTimer); remTimer = setTimeout(() => rememberAssignment(url, title, subjSel.value, editId), 2500); } // your list keeps the edited version
     const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'custom';
     codeOut.textContent = `'${slug}': { subject: '${subjSel.value}', title: '${title.replace(/'/g, "\\'")}', items: [${[...items.map(([id, n, f]) => `['${id}', ${n}${f === 'fr' ? ", 'fr'" : ''}]`), ...bItems.map(([id, n, f]) => `['${id}', ${n}, '${f}', 'b']`)].join(', ')}]${orderSel.value === 'mixed' ? ', shuffle: true' : ''}${nBonus && bp !== 5 ? `, bonusPct: ${bp}` : ''}${rt ? `, retries: ${rt}` : ''}${rt && ck > 1 ? `, checks: ${ck}` : ''}${at > 1 ? `, attempts: ${at}` : ''}${lockIn.checked ? '' : ', lockdown: false'}${sameIn.checked ? ', same: true' : ''}${helpNow() ? (helpNow() === 'henvca' ? ', hints: true' : `, hints: '${helpNow()}${helpNow().includes('e') && !helpNow().includes('v') ? '-' : ''}'`) : ''}${desmosIn.checked ? ', desmos: true' : ''}${shareIn.checked ? ', shareWork: true' : ''}${at > 1 && redoSel.value === 'missed' ? ", redo: 'missed'" : ''} },`;
