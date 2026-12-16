@@ -137,6 +137,11 @@
   .desmos-body { flex: 1; min-height: 0; }
   @media (min-width: 1300px) { body.desmos-open { padding-right: 600px; } }
   @media (max-width: 899px) { .desmos-panel { top: auto; bottom: 0; width: 100vw; height: 55vh; border-left: 0; border-top: 1px solid var(--line); box-shadow: 0 -6px 20px rgba(0,0,0,.12); } body.desmos-open { padding-bottom: 55vh; } }
+  .ref-panel { position: fixed; top: 0; right: 0; width: var(--refw, 45vw); height: 100vh; background: #fff; border-left: 2px solid var(--line); box-shadow: -6px 0 20px rgba(0,0,0,.12); z-index: 900; display: none; flex-direction: column; }
+  .ref-panel.open { display: flex; } .ref-frame { flex: 1; min-height: 0; width: 100%; border: 0; }
+  body.ref-open { padding-right: var(--refw, 45vw); }
+  @media (max-width: 899px) { .ref-panel { top: auto; bottom: 0; width: 100vw; height: 50vh; border-left: 0; border-top: 2px solid var(--line); } body.ref-open { padding-right: 0; padding-bottom: 50vh; } }
+  body.refview header, body.refview footer, body.refview .school { display: none; } body.refview #app { max-width: none; margin: 0; padding: 10px 12px; }
   #shield { position: fixed; inset: 0; z-index: 9999; background: var(--bg); display: none; align-items: center; justify-content: center; padding: 20px; }
   .shieldcard { max-width: 460px; background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 28px; text-align: center; }
   .shieldcard h2 { margin: 8px 0; font-size: 22px; }
@@ -36133,10 +36138,11 @@ function loadCustom() {
   const checks = Math.max(1, Math.min(5, Math.floor(+q.get('checks') || 1)));
   const same = q.get('same') === '1', sameShort = same && q.get('sshort') === '1', hints = helpOf(q.get('hints') || ''), more = q.get('more') === '1', desmos = q.get('desmos') === '1', shareWork = q.get('sw') === '1', redo = q.get('redo') === 'missed' ? 'missed' : 'all';
   const actKind = ['topic', 'quiz', 'test'].includes(q.get('act')) && SUBJECTS.act ? q.get('act') : null, timeLimit = Math.max(0, Math.min(180, Math.floor(+q.get('time') || 0))) || undefined;
+  const ref = (q.get('ref') || '').slice(0, 6000), refv = ['own', 'key', 'q'].includes(q.get('refv')) ? q.get('refv') : 'key';
   const leaveLimit = q.has('leave') ? Math.max(0, Math.min(20, Math.floor(+q.get('leave') || 0))) : undefined;
   CUSTOM_KEY = customKeyFor(q);
   const lockdown = q.get('lock') !== '0', mastery = [80, 90, 100].includes(+q.get('mastery')) ? +q.get('mastery') : 0;
-  SETS[CUSTOM_KEY] = { ...(actKind ? { act: actKind } : {}), ...(timeLimit ? { time: timeLimit } : {}), subject, title, items, shuffle: shuffleQs, mix, custom: true, mastery, retries, checks, bonusPct: bonusPctOf(q), attempts, lockdown, same, sameShort, hints, more, desmos, shareWork, leaveLimit, redo, gen: q.get('g') === '2' ? 2 : undefined, picks: same ? picksOf(q) : undefined };
+  SETS[CUSTOM_KEY] = { ...(actKind ? { act: actKind } : {}), ...(timeLimit ? { time: timeLimit } : {}), subject, title, items, shuffle: shuffleQs, mix, custom: true, mastery, retries, checks, bonusPct: bonusPctOf(q), attempts, lockdown, same, sameShort, hints, more, desmos, ref, refv, shareWork, leaveLimit, redo, gen: q.get('g') === '2' ? 2 : undefined, picks: same ? picksOf(q) : undefined };
 }
 loadCustom();
 // a link with your own questions (cq…): get them from your Sheet first, then make the assignment and open the page
@@ -36810,6 +36816,8 @@ const settingBase = (setKey, name) => {
   if (name === 'same') return !!CONFIG.SAME_FOR_EVERYONE;
   if (name === 'hints') return !!CONFIG.HINTS;
   if (name === 'desmos') return !!CONFIG.DESMOS;
+  if (name === 'ref') return ''; // 📄 a review students can open beside a test (its student link's settings)
+  if (name === 'refv') return 'key';
   if (name === 'more') return !!CONFIG.MORE;
   if (name === 'shareWork') return !!CONFIG.SHARE_WORK;
   if (name === 'leaveLimit') return CONFIG.LEAVE_LIMIT || 0;
@@ -38135,8 +38143,9 @@ function stuGoalsCard(goals, items) {
    From "Try it as a student" (or an answer key): every question as students see it, its figure and choices, the answer, and the
    worked solution, on a printable page (math drawn the same way as on the site: stacked fractions, full radical bars).
    With "Same questions for everyone" this is the class's exact assignment. */
-function printStudyGuide() {
-  if (!state || !state.qs) return;
+// the study guide's question list as html (canvases → images). opt.key: answers and worked solutions; opt.mine: the student's
+// own answers (marked ✓/✗), with the answer and solution only when opt.key is also set; neither: the questions alone
+function guideQs(qs, opt = { key: true }) {
   const W = 640, esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const img = (cv, w) => { const ww = Math.min(w || cv._w || W, W); return `<img src="${cv.toDataURL('image/png')}" data-w="${ww}" style="width:${ww}px;max-width:100%;display:block">`; };
   const nodeHtml = (node) => { // a DOM node with canvases → html with images
@@ -38145,28 +38154,38 @@ function printStudyGuide() {
     dst.forEach((d, k) => { const im = document.createElement('img'); im.src = src[k].toDataURL('image/png'); const ww = Math.min(src[k]._w || 600, W); im.dataset.w = ww; im.style.cssText = `width:${ww}px;max-width:100%;display:block`; d.replaceWith(im); });
     return c.outerHTML;
   };
-  const title = document.getElementById('title').textContent || 'Study guide';
-  let qs = '';
-  state.qs.forEach((q, i) => {
+  let out = '';
+  qs.forEach((q, i) => {
     let h = `<div class="q"><div class="n">${i + 1}.${q.bonus ? ' <span class="bonus">★ Bonus</span>' : ''} <span class="topic">${esc(q.topic || '')}</span></div>` + img(textCanvas(q.stem, W), W);
     if (q.draw) { try { const cv = q.size ? makeCanvas(q.size[0], q.size[1]) : makeCanvas(560, 300); q.draw(cv); h += img(cv, Math.min(q.size ? q.size[0] : 560, 520)); } catch (e) {} }
-    if (q.mode !== 'fr' && Array.isArray(q.choices)) h += '<div class="ch">' + q.choices.map((c, j) => `<div class="c${j === q.answer ? ' right' : ''}"><b>${LETTERS[j]}.</b>${img(textCanvas(c, 520, '17px "Times New Roman", Times, serif', 24))}</div>`).join('') + '</div>';
+    if (q.mode !== 'fr' && Array.isArray(q.choices)) h += '<div class="ch">' + q.choices.map((c, j) => `<div class="c${opt.key && j === q.answer ? ' right' : ''}"><b>${LETTERS[j]}.</b>${img(textCanvas(c, 520, '17px "Times New Roman", Times, serif', 24))}</div>`).join('') + '</div>';
     const ans = q.mode === 'fr' && q.fr ? q.fr.display : Array.isArray(q.choices) ? `${LETTERS[q.answer]}. ${q.choices[q.answer]}` : '';
-    if (ans) h += `<div class="ans"><b>Answer:</b> ${nodeHtml(textCanvas(ans, W - 80, '17px "Times New Roman", Times, serif', 24))}</div>`;
-    if (q.solution) h += `<div class="sol"><b>Solution</b>${nodeHtml(solNode(q.solution))}</div>`;
-    qs += h + '</div>';
+    if (opt.mine) { const a = opt.mine[i], none = a == null || a === '' || (Array.isArray(a) && !a.some((x) => x != null && x !== ''));
+      const ok = !none && isCorrect(q, a);
+      h += `<div class="mine${none ? '' : ok ? ' ok' : ' no'}"><b>${none ? 'You left this blank.' : ok ? '✓ Your answer:' : '✗ Your answer:'}</b> ${none ? '' : nodeHtml(textCanvas(answerText(q, a).trim(), W - 120, '17px "Times New Roman", Times, serif', 24))}</div>`; }
+    if (ans && opt.key) h += `<div class="ans"><b>Answer:</b> ${nodeHtml(textCanvas(ans, W - 80, '17px "Times New Roman", Times, serif', 24))}</div>`;
+    if (q.solution && opt.key) h += `<div class="sol"><b>Solution</b>${nodeHtml(solNode(q.solution))}</div>`;
+    out += h + '</div>';
   });
+  return out;
+}
+const GUIDE_CSS = `.q{border-top:1px solid #bbb;padding:12px 0 10px;break-inside:avoid;page-break-inside:avoid}
+    .n{font:700 15px Arial,sans-serif;margin:0 0 4px} .topic{font:400 12px Arial,sans-serif;color:#666;margin-left:6px} .bonus{color:#8a6d0f}
+    .ch{margin:6px 0 0 6px} .c{display:flex;gap:6px;align-items:flex-start;margin:2px 0} .c b{font-family:Arial,sans-serif;min-width:20px} .c.right b{color:#2e7d32}
+    .ans,.mine{display:flex;gap:8px;align-items:center;margin:8px 0 0;font-family:Arial,sans-serif;flex-wrap:wrap} .ans b,.mine.ok b{color:#2e7d32} .mine.no b{color:#b3261e} .mine b{color:#555}
+    .sol{margin:6px 0 0;padding:6px 10px;background:#f6f6f2;border-left:3px solid #2e7d32;white-space:pre-wrap;font-family:Arial,sans-serif;font-size:14px} .sol b{display:block;font-size:12px;color:#555;margin-bottom:2px}
+    .sol .sol{border:0;padding:0;margin:0;background:none}`;
+function printStudyGuide() {
+  if (!state || !state.qs) return;
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const title = document.getElementById('title').textContent || 'Study guide';
+  const qs = guideQs(state.qs, { key: true });
   const w = window.open('', '_blank');
   if (!w) { alert('Your browser blocked the new tab. Allow pop-ups for this page, then try again.'); return; }
   w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}: study guide with solutions</title><style>
     body{font:15px/1.4 "Times New Roman",Times,serif;color:#1d1d1b;max-width:720px;margin:20px auto;padding:0 16px}
     h1{font:700 22px Arial,sans-serif;margin:0 0 2px} .sub{font:13px Arial,sans-serif;color:#555;margin:0 0 14px}
-    .q{border-top:1px solid #bbb;padding:12px 0 10px;break-inside:avoid;page-break-inside:avoid}
-    .n{font:700 15px Arial,sans-serif;margin:0 0 4px} .topic{font:400 12px Arial,sans-serif;color:#666;margin-left:6px} .bonus{color:#8a6d0f}
-    .ch{margin:6px 0 0 6px} .c{display:flex;gap:6px;align-items:flex-start;margin:2px 0} .c b{font-family:Arial,sans-serif;min-width:20px} .c.right b{color:#2e7d32}
-    .ans{display:flex;gap:8px;align-items:center;margin:8px 0 0;font-family:Arial,sans-serif} .ans b{color:#2e7d32}
-    .sol{margin:6px 0 0;padding:6px 10px;background:#f6f6f2;border-left:3px solid #2e7d32;white-space:pre-wrap;font-family:Arial,sans-serif;font-size:14px} .sol b{display:block;font-size:12px;color:#555;margin-bottom:2px}
-    .sol .sol{border:0;padding:0;margin:0;background:none} .bar{font:14px Arial,sans-serif;margin:0 0 14px} button{font:600 14px Arial,sans-serif;padding:6px 14px}
+    ${GUIDE_CSS} .bar{font:14px Arial,sans-serif;margin:0 0 14px} button{font:600 14px Arial,sans-serif;padding:6px 14px}
     #all.two{column-count:2;column-gap:22px} #all.two .q{display:inline-block;width:100%} body.wide{max-width:1000px}
     @media print{.bar{display:none} body{margin:0;max-width:none}}
   </style></head><body><div class="bar"><button onclick="print()">🖨 Print</button>
@@ -38256,7 +38275,7 @@ function render() {
   if (!submitted && !teacher) {
     const err = el('span', { class: 'err', id: 'submitErr' });
     app.append(el('div', { class: 'bar' }, el('span', {}, el('strong', { id: 'doneCount' }, doneText()), ' ', err, el('span', { id: 'cloudStatus', class: 'small', style: 'margin-left:10px;opacity:.75' }, cloudStatus)),
-      el('span', { style: 'display:flex;gap:8px' }, state.desmos ? el('button', { class: 'btn secondary', type: 'button', onclick: () => toggleDesmos() }, 'Desmos') : '', el('button', { class: 'btn', onclick: submit }, 'Submit'))));
+      el('span', { style: 'display:flex;gap:8px' }, setting(state.setKey, 'ref') && !PREVIEW_REF_OFF ? el('button', { class: 'btn secondary', type: 'button', onclick: () => toggleRef() }, '📄 Review') : '', state.desmos ? el('button', { class: 'btn secondary', type: 'button', onclick: () => toggleDesmos() }, 'Desmos') : '', el('button', { class: 'btn', onclick: submit }, 'Submit'))));
   }
 }
 
@@ -38741,8 +38760,76 @@ function desmosFull(force) {
   if (desmosCalc) setTimeout(() => desmosCalc.resize(), 0);
 }
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('desmos-full')) desmosFull(false); });
+/* ---------- 📄 Review beside a test: the teacher picks a review in Build an assignment; students open it in a panel beside the
+   test. It loads inside this page (an iframe of the same site), so Lockdown mode doesn't count it as leaving. What it shows is
+   chosen per test: 'own' = the student's own review with their answers marked, 'key' = their version of the review with the
+   answers and worked solutions, 'q' = the questions only. The panel page reads who the student is from this page (never the URL). */
+const REFVIEW = new URLSearchParams(location.search).get('refview') || '';
+const PREVIEW_REF_OFF = !!REFVIEW;
+function toggleRef(force) {
+  let p = document.getElementById('refPanel');
+  const open = force === undefined ? !(p && p.classList.contains('open')) : !!force;
+  if (!p && !open) return;
+  window.__refWho = { period: state.period, name: state.name, rid: state.rid, base: state.base }; // read by the panel's page (same site)
+  if (!p) {
+    const ref = setting(state.setKey, 'ref'), refv = setting(state.setKey, 'refv');
+    let title = 'Review'; try { title = new URLSearchParams(ref).get('title') || title; } catch {}
+    const size = (d) => { const w = Math.max(30, Math.min(65, (parseFloat(getComputedStyle(document.body).getPropertyValue('--refw')) || 45) + d)); document.body.style.setProperty('--refw', w + 'vw'); refReflow(); };
+    p = el('div', { id: 'refPanel', class: 'ref-panel', role: 'dialog', 'aria-label': 'Review' },
+      el('div', { class: 'desmos-head' }, el('strong', { style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, '📄 ' + title),
+        el('span', { style: 'display:flex;gap:6px;flex:none' },
+          el('button', { class: 'btn secondary', type: 'button', style: 'margin:0;padding:4px 10px', title: 'Make the review narrower', onclick: () => size(-8) }, '◀▶'),
+          el('button', { class: 'btn secondary', type: 'button', style: 'margin:0;padding:4px 10px', title: 'Make the review wider', onclick: () => size(8) }, '◀ ▶'),
+          el('button', { class: 'btn secondary', type: 'button', style: 'margin:0', onclick: () => toggleRef(false) }, 'Close'))),
+      el('iframe', { class: 'ref-frame', title: 'Review', src: location.pathname + '?' + ref + '&refview=' + encodeURIComponent(refv) }));
+    document.body.append(p);
+  }
+  if (open) toggleDesmos(false);
+  p.classList.toggle('open', open); document.body.classList.toggle('ref-open', open);
+  refReflow();
+}
+function refReflow() { // the questions get narrower or wider with the panel: redraw them, keeping the same question in view
+  if (!state || !state.qs) return;
+  const qEls = [...document.querySelectorAll('#app .q[id]')], top = qEls.find((e) => e.getBoundingClientRect().bottom > 80), id = top && top.id;
+  try { render(); } catch {}
+  if (id) { const e = document.getElementById(id); if (e) window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY - 70); }
+}
+async function refViewScreen() {
+  document.body.classList.add('refview');
+  let P = null; try { P = window.parent !== window ? window.parent.__refWho || null : null; } catch {}
+  if (!CUSTOM_KEY || !SETS[CUSTOM_KEY]) { app.innerHTML = '<div class="card">This review couldn’t be loaded. Ask your teacher to check the review link on this test.</div>'; return; }
+  app.innerHTML = '<div class="card">Loading the review…</div>';
+  if (!mathReady) await mathLoading;
+  const setKey = CUSTOM_KEY, period = P ? P.period : 'Preview', name = P ? P.name : '', rid = P ? P.rid : null;
+  const sid = P && P.base ? P.base.split(':').slice(4).join(':') : PREVIEW_ID;
+  const base = `practice:${CONFIG.SALT}:${setKey}:${period}:${sid}`, real = !!P && !/^preview/.test(sid);
+  let mode = REFVIEW, note = '';
+  if (real && CONFIG.SCRIPT_URL) { try { ACC_ME = await accLoad(period, name, rid); } catch {} }
+  if (mode === 'own' && real && CONFIG.SCRIPT_URL) { cloudQuiet = true; try { await cloudRestore(base); } catch {} }
+  const meta = store.get(base + ':meta') || { attempt: 1 }, attempt = Math.max(1, meta.attempt || 1);
+  const key = attempt > 1 ? `${base}:a${attempt}` : base;
+  let { qs, seedStr } = generate(setKey, period, meta.seedSid || sid, attempt);
+  const saved = mode === 'own' ? JSON.parse(JSON.stringify(store.get(key) || {})) : {};
+  if (mode === 'own') {
+    try { remapSaved(key, saved, qs.map(qSig)); } catch {}
+    Object.keys(saved.tries || {}).forEach((i) => { if (saved.tries[i] > 0 && qs[i]) qs[i] = regenQuestion(seedStr, qs[i], +i, saved.tries[i]); });
+    const any = (saved.answers || []).some((a) => a != null && a !== '' && !(Array.isArray(a) && !a.some((x) => x != null && x !== '')));
+    if (!any) { mode = 'q'; note = real ? 'You didn’t answer anything on this review, so here are its questions.' : 'Students see their own answers on this review here (marked right or wrong). This preview has none, so it shows the questions.'; }
+  }
+  const showKey = mode === 'key' || (mode === 'own' && saved.submitted && CONFIG.SHOW_SOLUTIONS !== false);
+  const html = guideQs(qs, { key: showKey, mine: mode === 'own' ? saved.answers || [] : null });
+  const what = mode === 'key' ? 'Answers and worked solutions' : mode === 'own' ? (showKey ? 'Your answers, marked, with the worked solutions' : 'Your answers, marked right (✓) or wrong (✗)') : 'The questions';
+  app.innerHTML = '';
+  app.append(el('style', {}, GUIDE_CSS + ' body.refview .rv{font:15px/1.4 "Times New Roman",Times,serif;color:#1d1d1b} body.refview .rv img{max-width:100%;height:auto}'),
+    el('div', { class: 'small', style: 'margin:0 0 6px' }, what + ' · ' + qs.length + ' questions. Nothing here is graded or saved.'),
+    note ? el('div', { class: 'small', style: 'margin:0 0 6px;color:#8a6d0f' }, note) : '');
+  const box = el('div', { class: 'rv' }); box.innerHTML = html; app.append(box);
+  const fit = () => { const w = Math.max(200, app.clientWidth - 10); box.querySelectorAll('img').forEach((im) => { im.style.width = Math.min(+im.dataset.w || 400, w) + 'px'; }); };
+  fit(); addEventListener('resize', fit);
+}
 function toggleDesmos(force) {
   let p = document.getElementById('desmosPanel');
+  if (!p && force === false) return;
   if (!p) {
     p = el('div', { id: 'desmosPanel', class: 'desmos-panel', role: 'dialog', 'aria-label': 'Desmos graphing calculator' },
       el('div', { class: 'desmos-head' }, el('strong', {}, 'Desmos graphing calculator'),
@@ -38755,6 +38842,7 @@ function toggleDesmos(force) {
   const open = force === undefined ? !p.classList.contains('open') : !!force;
   p.classList.toggle('open', open); document.body.classList.toggle('desmos-open', open);
   if (!open) { desmosFull(false); return; }
+  if (document.body.classList.contains('ref-open')) toggleRef(false);
   if (desmosCalc) { desmosCalc.resize(); return; }
   loadDesmos().then(() => {
     const b = document.getElementById('desmosBody'); if (!b || desmosCalc) return;
@@ -44260,6 +44348,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-16', text: 'Build an assignment: new 📄 Review beside the test. Paste a review’s student link and pick what it shows: the student’s own completed review (their answers marked ✓/✗), their version with answers and worked solutions, or the questions only. Students get a 📄 Review button that opens it on one side of the screen with the test on the other; Lockdown mode doesn’t count it as leaving.' },
   { date: '2026-12-16', text: 'Fixed: an assignment with Worked example checked but not Video showed students the 🎬 Video button anyway. Now they only get the Homework help parts you checked (this fixes assignments you already posted, too).' },
   { date: '2026-12-16', text: 'Results dashboard: open an assignment and click ⏸ Pause it (for example at the end of a test day). Everyone who hasn’t turned it in is locked out, at school or at home, with their answers saved, until you unlock them one at a time when they come back to finish (Unlock on the dashboard, or your PIN on their Chromebook). ▶ Resume for everyone lifts it.' },
   { date: '2026-12-16', text: 'Three new IXL-style tools on the Results dashboard. 🧩 Skill grid: every student in a period against every skill in a chapter, green/yellow/red, with a practice link for the students who are struggling on a skill. 🏠 At-home practice: who practiced on their own (ACT page, Try another, My skills, Missed questions), how many questions and minutes, ungraded. 🎯 Skill goals: pick skills and a level (“Strong on 7.1–7.5 by Friday”); students see a checklist with a progress bar on their grades page, and you see who’s done in the Skill grid.' },
@@ -44420,6 +44509,7 @@ function helpScreen(open) {
         [B('✏️ Write a question'), ' (above the list): your own question, as multiple choice, a typed number, a typed expression (any equal form counts), or typed words, with an optional picture and solution. For new numbers for each student, give letters a range (a from 6 to 12) and write {a} in the question; {= a*b} or {= sqrt(a^2+b^2)} puts in a worked-out value. Preview it, Save it, and it shows in the section you picked (or under ✏️ My questions) with a ✏️ Edit button. Add it to assignments like any other question.'],
         [B('Find a topic: '), 'type it in the search box above the list of question types (for example, “vertical and horizontal lines” or “9.4”). Only the matching question types show; clear the box to see everything again.'],
         ['Choose the settings above the list: tries per question, attempts, ', B('Lockdown mode'), ' (for tests), ', B('Homework help'), ' (hints, worked examples, videos, TI-Nspire steps, AI mistake help, and notes — pick any of them, and leave it off for tests), and the Desmos calculator.'],
+        [B('📄 Review beside the test'), ' (Build an assignment): paste the review’s student link and pick what students see: their own completed review (answers marked ✓/✗; the worked solutions too if they turned it in), their version with answers and worked solutions, or the questions only. They open it with the 📄 Review button; it sits beside the test, and Lockdown mode doesn’t count it as leaving. Nothing on the review side is graded or saved.'],
         [B('⏸ Pause it'), ' (an assignment on the Results dashboard): locks out everyone who hasn’t turned it in, at school or at home, until you unlock them (Unlock in the Locked list, or your PIN on their Chromebook). Pick a period first to pause just that period. ▶ Resume for everyone undoes it.'],
         [B('🎯 Mastery mode'), ' (like IXL’s SmartScore): pick a goal of 80, 90 or 100. Students get one question at a time, made fresh from the question types you chose, and a SmartScore that rises with right answers (more slowly past 70 and 90) and drops with misses. After a miss they see the worked solution. Reaching the goal is 100%; turning it in short of it is the SmartScore ÷ the goal.'],
         ['Click ', B('Try it as a student'), ' to see exactly what students will get. Nothing you do there is graded. Its ', B('🖨 Study guide with solutions'), ' button makes a printable page of every question with its answer and worked solution (with Same questions for everyone, it matches what the class gets).'],
@@ -45330,6 +45420,11 @@ function builder() {
   sameShortShow();
   const hintsIn = el('input', { type: 'checkbox', style: 'width:20px;height:20px' });
   const desmosIn = el('input', { type: 'checkbox', style: 'width:20px;height:20px' });
+  const refIn = el('input', { type: 'text', placeholder: 'Paste the review’s student link (optional)', style: 'width:100%;margin:0' });
+  const refvSel = el('select', { style: 'margin:6px 0 0' }, el('option', { value: 'own' }, 'Their own completed review (their answers, marked ✓/✗)'), el('option', { value: 'key' }, 'Their version of the review with answers and worked solutions'), el('option', { value: 'q' }, 'The review questions only (no answers)'));
+  const refMsg = el('div', { class: 'small', style: 'margin-top:4px' });
+  const refQuery = () => { const t = refIn.value.trim(); if (!t) return ''; let u; try { u = new URL(t); } catch { return null; } if (!u.searchParams.get('mix')) return null;
+    const r = new URLSearchParams(); for (const k of ['mix', 'title', 'subject', 'order', 'same', 'sshort', 'id', 'cq']) if (u.searchParams.has(k)) r.set(k, u.searchParams.get(k)); return r.toString(); };
   const moreIn = el('input', { type: 'checkbox', style: 'width:20px;height:20px' });
   moreIn.checked = !!saved.more;
   const helpIns = { h: el('input', { type: 'checkbox', style: 'width:16px;height:16px' }), e: el('input', { type: 'checkbox', style: 'width:16px;height:16px' }), n: el('input', { type: 'checkbox', style: 'width:16px;height:16px' }), v: el('input', { type: 'checkbox', style: 'width:16px;height:16px' }), c: el('input', { type: 'checkbox', style: 'width:16px;height:16px' }), a: el('input', { type: 'checkbox', style: 'width:16px;height:16px' }) };
@@ -45338,6 +45433,7 @@ function builder() {
   for (const c of 'henvca') helpIns[c].checked = helpOf(saved.hints).includes(c);
   syncHelp();
   desmosIn.checked = !!saved.desmos;
+  if (saved.ref) refIn.value = location.origin + location.pathname + '?' + saved.ref; refvSel.value = saved.refv || 'key';
   const shareIn = el('input', { type: 'checkbox', style: 'width:20px;height:20px' });
   shareIn.checked = !!saved.shareWork;
   const redoSel = el('select', {}, el('option', { value: 'all' }, 'Redo every question (all new numbers)'), el('option', { value: 'missed' }, 'Redo only the questions they missed (correct answers carry over)'));
@@ -45375,7 +45471,7 @@ function builder() {
     const q = u.searchParams, mix = q.get('mix');
     if (!mix) { editMsg.textContent = 'That link isn’t a built assignment (it has no question list). Pick a menu assignment from the list instead.'; return; }
     store.set(TK('builder:last'), { ...loadItems(mix.split('_').map((x) => x.split('.'))), title: q.get('title') || '', subject: q.get('subject') || Object.keys(SUBJECTS)[0], order: q.get('order') === 'mixed' ? 'mixed' : 'grouped',
-      retries: +q.get('retries') || 0, checks: +q.get('checks') || 1, bonusPct: bonusPctOf(q) || 5, attempts: +q.get('attempts') || 1, lockdown: q.get('lock') !== '0', mastery: +q.get('mastery') || 0, same: q.get('same') === '1', sameShort: q.get('sshort') === '1', hints: helpOf(q.get('hints') || ''), more: q.get('more') === '1', desmos: q.get('desmos') === '1', shareWork: q.get('sw') === '1', redo: q.get('redo') === 'missed' ? 'missed' : 'all',
+      retries: +q.get('retries') || 0, checks: +q.get('checks') || 1, bonusPct: bonusPctOf(q) || 5, attempts: +q.get('attempts') || 1, lockdown: q.get('lock') !== '0', mastery: +q.get('mastery') || 0, same: q.get('same') === '1', sameShort: q.get('sshort') === '1', hints: helpOf(q.get('hints') || ''), more: q.get('more') === '1', desmos: q.get('desmos') === '1', ref: q.get('ref') || '', refv: q.get('refv') || 'key', shareWork: q.get('sw') === '1', redo: q.get('redo') === 'missed' ? 'missed' : 'all',
       leaveLimit: q.has('leave') ? +q.get('leave') || 0 : CONFIG.LEAVE_LIMIT || 0, editId: customKeyFor(q), gen: q.get('g') === '2' ? 2 : 1, note, t: Date.now() });
     if (q.get('same') === '1' && (q.get('pv') || !note)) store.set(TK('builder:picks'), { sig: pickSig(q), pv: q.get('pv') || '', t: Date.now() }); // the questions picked for that link (none: its original questions), never ones left over from earlier
     builder(); window.scrollTo(0, 0);
@@ -45383,7 +45479,7 @@ function builder() {
   const loadFromSet = (key) => { // a menu assignment: its questions and settings become a NEW built assignment
     const S = SETS[key]; if (!S) return;
     store.set(TK('builder:last'), { ...loadItems(S.items.map(([id, n, m, b]) => [id, n, m === 'fr' ? 'fr' : 'mc', b])), bonusPct: S.bonusPct || 5, title: S.title, subject: S.subject, order: S.shuffle ? 'mixed' : 'grouped',
-      retries: S.retries || 0, checks: S.checks || 1, attempts: S.attempts || 1, lockdown: S.lockdown !== false, same: !!S.same, hints: helpOf(S.hints), more: !!S.more, desmos: !!S.desmos, shareWork: !!S.shareWork, redo: S.redo === 'missed' ? 'missed' : 'all', leaveLimit: S.leaveLimit ?? CONFIG.LEAVE_LIMIT ?? 0, t: Date.now() });
+      retries: S.retries || 0, checks: S.checks || 1, attempts: S.attempts || 1, lockdown: S.lockdown !== false, same: !!S.same, hints: helpOf(S.hints), more: !!S.more, desmos: !!S.desmos, ref: S.ref || '', refv: S.refv || 'key', shareWork: !!S.shareWork, redo: S.redo === 'missed' ? 'missed' : 'all', leaveLimit: S.leaveLimit ?? CONFIG.LEAVE_LIMIT ?? 0, t: Date.now() });
     builder(); window.scrollTo(0, 0);
   };
   const loadEdit = () => loadFromUrl(editIn.value);
@@ -45504,6 +45600,8 @@ function builder() {
     el('span'), el('div', { style: 'display:flex;gap:18px;flex-wrap:wrap;margin:-4px 0 4px 30px' }, ...[['h', 'Hint'], ['e', 'Worked example'], ['v', 'Video'], ['n', 'Notes'], ['c', 'TI-Nspire steps'], ['a', 'AI mistake help']].map(([c, t]) => el('label', { style: 'display:flex;gap:6px;align-items:center;font-weight:400;font-size:15px;margin:0' }, helpIns[c], t))),
     el('label', {}, '“Try another” button'), el('label', { style: 'display:flex;gap:10px;align-items:center;font-weight:400;margin:0' }, moreIn,
       el('span', { class: 'small' }, 'Adds a “Try another” button to every question. It gives the student a new question of the same kind, with new numbers, to practice on: they pick an answer, see if it’s right, and can see the solution. It is never graded and doesn’t change their score.')),
+    el('label', {}, '📄 Review beside the test'), el('div', { style: 'font-weight:400' }, refIn, refvSel, refMsg,
+      el('div', { class: 'small', style: 'margin-top:4px' }, 'Students get a 📄 Review button. It opens the review on one side of the screen with the test on the other (Lockdown mode doesn’t count it as leaving). Nothing on the review side is graded or saved.')),
     el('label', {}, 'Desmos calculator'), el('label', { style: 'display:flex;gap:10px;align-items:center;font-weight:400;margin:0' }, desmosIn,
       el('span', { class: 'small' }, 'Adds a Desmos button at the bottom of the assignment. It opens the Desmos graphing calculator beside the questions (it is never graded).')),
     el('label', {}, 'Share the work Doc'), el('label', { style: 'display:flex;gap:10px;align-items:center;font-weight:400;margin:0' }, shareIn,
@@ -45689,7 +45787,7 @@ function builder() {
   sameIn.addEventListener('change', () => { sameShortShow(); update(); }); sameShortIn.addEventListener('change', update);
   hintsIn.addEventListener('change', () => { for (const c of 'henvca') helpIns[c].checked = hintsIn.checked; hintsIn.indeterminate = false; update(); }); // checking Homework help checks all of its parts
   for (const c of 'henvca') helpIns[c].addEventListener('change', () => { syncHelp(); update(); });
-  desmosIn.addEventListener('change', update);
+  desmosIn.addEventListener('change', update); refIn.addEventListener('input', update); refvSel.addEventListener('change', update);
   moreIn.addEventListener('change', update);
   shareIn.addEventListener('change', update);
   redoSel.addEventListener('change', update);
@@ -45754,7 +45852,7 @@ function builder() {
     const title = titleIn.value.trim() || 'Custom Practice';
     changedNow = false;
     const prevLast = store.get(TK('builder:last')) || {};
-    const nextLast = { counts, formats, frCounts, bonusCounts, bonusFormats, seq, bonusPct: +bonusPctIn.value || 5, title: titleIn.value, subject: subjSel.value, order: orderSel.value, mastery: +masterySel.value || 0, retries: rtOf(), checks: +checksIn.value || 1, attempts: +attemptsIn.value || 1, leaveLimit: Math.max(0, Math.floor(+leaveIn.value || 0)), lockdown: lockIn.checked, same: sameIn.checked, sameShort: sameIn.checked && sameShortIn.checked, hints: helpNow(), more: moreIn.checked, desmos: desmosIn.checked, shareWork: shareIn.checked, redo: redoSel.value, gen: editId ? saved.gen || 1 : 2, ...(editId ? { editId } : {}) };
+    const nextLast = { counts, formats, frCounts, bonusCounts, bonusFormats, seq, bonusPct: +bonusPctIn.value || 5, title: titleIn.value, subject: subjSel.value, order: orderSel.value, mastery: +masterySel.value || 0, retries: rtOf(), checks: +checksIn.value || 1, attempts: +attemptsIn.value || 1, leaveLimit: Math.max(0, Math.floor(+leaveIn.value || 0)), lockdown: lockIn.checked, same: sameIn.checked, sameShort: sameIn.checked && sameShortIn.checked, hints: helpNow(), more: moreIn.checked, desmos: desmosIn.checked, ref: refQuery() || '', refv: refvSel.value, shareWork: shareIn.checked, redo: redoSel.value, gen: editId ? saved.gen || 1 : 2, ...(editId ? { editId } : {}) };
     const sig = draftSig(nextLast);
     if (sig === store.get(TK('builder:sentSig'))) nextLast.t = prevLast.t || 0;
     else if (opening) { // first look at what was already here: copy it only if it came from loading an assignment just now
@@ -45787,6 +45885,8 @@ function builder() {
     if (sameIn.checked && sameShortIn.checked) q.set('sshort', '1');
     { const h = helpNow(); if (h) q.set('hints', h === 'henvca' ? '1' : h.includes('e') && !h.includes('v') ? h + '-' : h); }
     if (desmosIn.checked) q.set('desmos', '1');
+    { const r = refQuery(); refMsg.textContent = r === null ? '⚠ That isn’t a built assignment’s student link (copy it from Build an assignment or the Classroom post).' : '';
+      refMsg.style.color = r === null ? '#b3261e' : ''; if (r) { q.set('ref', r); q.set('refv', refvSel.value); } }
     if (moreIn.checked) q.set('more', '1');
     if (shareIn.checked) q.set('sw', '1');
     if (!editId || saved.gen === 2) q.set('g', '2');
@@ -45896,13 +45996,14 @@ function copyIntoBuilder(link) {
   const g = (k, d) => (q.has(k) ? q.get(k) : d);
   store.set(TK('builder:last'), { counts: c, formats: f, frCounts: frc, bonusCounts: bc, bonusFormats: bf, seq: builderSeq(items), bonusPct: (mix ? bonusPctOf(q) : set && set.bonusPct) || 5, title: g('title', set ? set.title : ''), subject: SUBJECTS[g('subject', set ? set.subject : '')] ? g('subject', set ? set.subject : '') : Object.keys(SUBJECTS)[0],
     order: g('order', set && set.shuffle ? 'mixed' : '') === 'mixed' ? 'mixed' : 'grouped', retries: +g('retries', set ? set.retries || 0 : 0) || 0, checks: +g('checks', set ? set.checks || 1 : 1) || 1, attempts: +g('attempts', set ? set.attempts || 1 : 1) || 1,
-    lockdown: g('lock', '1') !== '0', same: g('same', '') === '1', hints: helpOf(g('hints', '')), more: g('more', '') === '1', desmos: g('desmos', '') === '1', shareWork: g('sw', '') === '1', redo: g('redo', '') === 'missed' ? 'missed' : 'all', leaveLimit: CONFIG.LEAVE_LIMIT || 0, editId: null, gen: 2, copied: true,
+    lockdown: g('lock', '1') !== '0', same: g('same', '') === '1', hints: helpOf(g('hints', '')), more: g('more', '') === '1', desmos: g('desmos', '') === '1', ref: g('ref', ''), refv: g('refv', 'key'), shareWork: g('sw', '') === '1', redo: g('redo', '') === 'missed' ? 'missed' : 'all', leaveLimit: CONFIG.LEAVE_LIMIT || 0, editId: null, gen: 2, copied: true,
     note: 'This is a copy of a shared assignment. Check the title and settings, then copy your own student link below.', t: Date.now() });
   return true;
 }
 
 /* ---------- entry ---------- */
 function init() {
+  if (REFVIEW) return refViewScreen();
   lastW = app.clientWidth;
   document.title = CONFIG.TEACHER_NAME + ' — Practice';
   document.getElementById('subtitle').textContent = CONFIG.TEACHER_NAME;
