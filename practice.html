@@ -36135,8 +36135,8 @@ function loadCustom() {
   const actKind = ['topic', 'quiz', 'test'].includes(q.get('act')) && SUBJECTS.act ? q.get('act') : null, timeLimit = Math.max(0, Math.min(180, Math.floor(+q.get('time') || 0))) || undefined;
   const leaveLimit = q.has('leave') ? Math.max(0, Math.min(20, Math.floor(+q.get('leave') || 0))) : undefined;
   CUSTOM_KEY = customKeyFor(q);
-  const classOnly = q.get('co') === '1', lockdown = q.get('lock') !== '0', mastery = [80, 90, 100].includes(+q.get('mastery')) ? +q.get('mastery') : 0;
-  SETS[CUSTOM_KEY] = { ...(actKind ? { act: actKind } : {}), ...(timeLimit ? { time: timeLimit } : {}), subject, title, items, shuffle: shuffleQs, mix, custom: true, classOnly, mastery, retries, checks, bonusPct: bonusPctOf(q), attempts, lockdown, same, sameShort, hints, more, desmos, shareWork, leaveLimit, redo, gen: q.get('g') === '2' ? 2 : undefined, picks: same ? picksOf(q) : undefined };
+  const lockdown = q.get('lock') !== '0', mastery = [80, 90, 100].includes(+q.get('mastery')) ? +q.get('mastery') : 0;
+  SETS[CUSTOM_KEY] = { ...(actKind ? { act: actKind } : {}), ...(timeLimit ? { time: timeLimit } : {}), subject, title, items, shuffle: shuffleQs, mix, custom: true, mastery, retries, checks, bonusPct: bonusPctOf(q), attempts, lockdown, same, sameShort, hints, more, desmos, shareWork, leaveLimit, redo, gen: q.get('g') === '2' ? 2 : undefined, picks: same ? picksOf(q) : undefined };
 }
 loadCustom();
 // a link with your own questions (cq…): get them from your Sheet first, then make the assignment and open the page
@@ -36815,7 +36815,6 @@ const settingBase = (setKey, name) => {
   if (name === 'redo') return CONFIG.REDO === 'missed' ? 'missed' : 'all';
   if (name === 'bonusPct') return CONFIG.BONUS_PERCENT || 5; // percent added for each bonus question answered right
   if (name === 'mastery') return 0;
-  if (name === 'classOnly') return false; // test mode: open only during the student's class period
   if (name === 'sameShort') return false; // Same questions for everyone + still shorten for the Shorter assignments accommodation // practice until a SmartScore goal (built assignments only)
   if (name === 'checks') return CONFIG.CHECKS || 1; // typed-answer questions: Checks allowed on one version before new numbers
   return CONFIG.RETRIES || 0;
@@ -37588,10 +37587,6 @@ async function begin(setKey, period, name, teacher, teacherAttempt = 1, rid = nu
     drawings: (!teacher && store.get(key + ':draw')) || {}, drawOn: {}, work: (!teacher && store.get(key + ':work')) || {} };
   if (!teacher && setting(setKey, 'mastery')) masteryInit(saved);
   if (!teacher && !PREVIEW && !state.submitted && !state.frozen && PAUSE_SEEN[base] && state.pauseOk !== PAUSE_SEEN[base]) { state.frozen = true; state.frozenWhy = 'paused'; state.pausedAt = PAUSE_SEEN[base]; }
-  if (!teacher && !PREVIEW && setting(setKey, 'classOnly') && !state.submitted) {
-    if (!state.frozen && saved.frozenWhy === 'class') { state.unlockUntil = Date.now() + 50 * 60000; state.frozenWhy = ''; } // the teacher unlocked it from the dashboard
-    if (!state.frozen && !classWindowNow(period) && !((state.unlockUntil || 0) > Date.now())) { state.frozen = true; state.frozenWhy = 'class'; }
-  }
   if (!teacher) { saveState(); store.set(base + ':meta', meta); }
   if (!teacher && state.submitted && !state.submitted.confirmed && !PREVIEW) setTimeout(resendIfMissing, 1500);
   render();
@@ -39807,26 +39802,11 @@ function showShield(why) {
   sh.style.display = 'flex';
   document.body.classList.add('shielded');
 }
-// 🕐 Test mode (classOnly): open only during the student's own class period (5 minutes before the bell to 3 after the 45 minutes),
-// Monday–Friday. Outside it — after the bell, at home, in another class — it pauses (state.frozen, why 'class') until the teacher
-// unlocks it (dashboard or PIN), which opens it for 50 minutes.
-function classWindowNow(period) {
-  const n = parseInt(period, 10), now = new Date(), day = now.getDay();
-  if (!BELL_POST[n] || day === 0 || day === 6) return false;
-  const [h, m] = BELL_POST[n].split(':').map(Number), st = new Date(now); st.setHours(h, m, 0, 0);
-  return now >= +st - 5 * 60000 && now <= +st + (45 + 3) * 60000;
-}
 function pauseCheck() { // the teacher paused this assignment (seen on a save): lock now
   if (!state || state.teacher || PREVIEW || state.submitted || state.frozen) return;
   const t = PAUSE_SEEN[state.base]; if (!t || state.pauseOk === t) return;
   state.frozen = true; state.frozenWhy = 'paused'; state.pausedAt = t; saveState(); try { cloudFlush(false); } catch {} showFrozen();
 }
-function classOnlyCheck() {
-  if (!state || state.teacher || PREVIEW || state.submitted || !setting(state.setKey, 'classOnly') || state.frozen) return;
-  if (classWindowNow(state.period) || (state.unlockUntil || 0) > Date.now()) return;
-  state.frozen = true; state.frozenWhy = 'class'; saveState(); showFrozen();
-}
-setInterval(() => { try { classOnlyCheck(); } catch {} }, 20000);
 
 // locked after leaving too many times: only the teacher can unlock (dashboard, or PIN on this Chromebook)
 let frozenPoll = null;
@@ -44266,7 +44246,6 @@ function lpPrintBtn(key, x, attrs, label) {
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
   { date: '2026-12-16', text: 'Results dashboard: open an assignment and click ⏸ Pause it (for example at the end of a test day). Everyone who hasn’t turned it in is locked out, at school or at home, with their answers saved, until you unlock them one at a time when they come back to finish (Unlock on the dashboard, or your PIN on their Chromebook). ▶ Resume for everyone lifts it.' },
-  { date: '2026-12-16', text: 'Build an assignment: new 🕐 Test mode (only during class). Students can only work on it during their own class period; when the bell rings, or if they open it at home or in another class, it pauses until you unlock it (Results dashboard, or your PIN on their Chromebook), so unfinished tests get finished in your room. Their answers are saved.' },
   { date: '2026-12-16', text: 'Three new IXL-style tools on the Results dashboard. 🧩 Skill grid: every student in a period against every skill in a chapter, green/yellow/red, with a practice link for the students who are struggling on a skill. 🏠 At-home practice: who practiced on their own (ACT page, Try another, My skills, Missed questions), how many questions and minutes, ungraded. 🎯 Skill goals: pick skills and a level (“Strong on 7.1–7.5 by Friday”); students see a checklist with a progress bar on their grades page, and you see who’s done in the Skill grid.' },
   { date: '2026-12-15', text: 'A 🎯 ACT Math practice link now sits next to “See all my assignments and grades” (on the start screen and after turning in) and at the top of the students’ grades page.' },
   { date: '2026-12-15', text: 'Students can practice for the ACT on their own: post your practice page address with ?actprep=1 on the end in Classroom (it’s also a button on their Lesson library tab). They get the two full practice tests (45 questions, 50 minutes, with an estimated ACT math score and topic breakdown), a 10-question quick quiz that’s different every time, and practice by topic with hints and worked examples. None of it is graded or sent to you.' },
@@ -44426,7 +44405,6 @@ function helpScreen(open) {
         [B('Find a topic: '), 'type it in the search box above the list of question types (for example, “vertical and horizontal lines” or “9.4”). Only the matching question types show; clear the box to see everything again.'],
         ['Choose the settings above the list: tries per question, attempts, ', B('Lockdown mode'), ' (for tests), ', B('Homework help'), ' (hints, worked examples, videos, TI-Nspire steps, AI mistake help, and notes — pick any of them, and leave it off for tests), and the Desmos calculator.'],
         [B('⏸ Pause it'), ' (an assignment on the Results dashboard): locks out everyone who hasn’t turned it in, at school or at home, until you unlock them (Unlock in the Locked list, or your PIN on their Chromebook). Pick a period first to pause just that period. ▶ Resume for everyone undoes it.'],
-        [B('🕐 Test mode (only during class)'), ': the assignment only opens during each student’s own class period. At the bell, or any other time, it pauses with their answers saved; unlock a student from the Results dashboard (or type your PIN on their Chromebook) to let them finish in your room. An unlock lasts 50 minutes.'],
         [B('🎯 Mastery mode'), ' (like IXL’s SmartScore): pick a goal of 80, 90 or 100. Students get one question at a time, made fresh from the question types you chose, and a SmartScore that rises with right answers (more slowly past 70 and 90) and drops with misses. After a miss they see the worked solution. Reaching the goal is 100%; turning it in short of it is the SmartScore ÷ the goal.'],
         ['Click ', B('Try it as a student'), ' to see exactly what students will get. Nothing you do there is graded. Its ', B('🖨 Study guide with solutions'), ' button makes a printable page of every question with its answer and worked solution (with Same questions for everyone, it matches what the class gets).'],
         ['Click ', B('Copy link'), ' or ', B('📤 Assign in Google Classroom'), ' (next step).']),
@@ -45326,7 +45304,6 @@ function builder() {
   masterySel.value = String(saved.mastery || 0);
   const lockIn = el('input', { type: 'checkbox', style: 'width:20px;height:20px' });
   lockIn.checked = saved.lockdown !== false;
-  const coIn = el('input', { type: 'checkbox', style: 'width:20px;height:20px' }); coIn.checked = !!saved.classOnly;
   const sameIn = el('input', { type: 'checkbox', style: 'width:20px;height:20px' });
   sameIn.checked = !!saved.same;
   const sameShortIn = el('input', { type: 'checkbox', style: 'width:20px;height:20px' });
@@ -45382,7 +45359,7 @@ function builder() {
     const q = u.searchParams, mix = q.get('mix');
     if (!mix) { editMsg.textContent = 'That link isn’t a built assignment (it has no question list). Pick a menu assignment from the list instead.'; return; }
     store.set(TK('builder:last'), { ...loadItems(mix.split('_').map((x) => x.split('.'))), title: q.get('title') || '', subject: q.get('subject') || Object.keys(SUBJECTS)[0], order: q.get('order') === 'mixed' ? 'mixed' : 'grouped',
-      retries: +q.get('retries') || 0, checks: +q.get('checks') || 1, bonusPct: bonusPctOf(q) || 5, attempts: +q.get('attempts') || 1, lockdown: q.get('lock') !== '0', classOnly: q.get('co') === '1', mastery: +q.get('mastery') || 0, same: q.get('same') === '1', sameShort: q.get('sshort') === '1', hints: helpOf(q.get('hints') || ''), more: q.get('more') === '1', desmos: q.get('desmos') === '1', shareWork: q.get('sw') === '1', redo: q.get('redo') === 'missed' ? 'missed' : 'all',
+      retries: +q.get('retries') || 0, checks: +q.get('checks') || 1, bonusPct: bonusPctOf(q) || 5, attempts: +q.get('attempts') || 1, lockdown: q.get('lock') !== '0', mastery: +q.get('mastery') || 0, same: q.get('same') === '1', sameShort: q.get('sshort') === '1', hints: helpOf(q.get('hints') || ''), more: q.get('more') === '1', desmos: q.get('desmos') === '1', shareWork: q.get('sw') === '1', redo: q.get('redo') === 'missed' ? 'missed' : 'all',
       leaveLimit: q.has('leave') ? +q.get('leave') || 0 : CONFIG.LEAVE_LIMIT || 0, editId: customKeyFor(q), gen: q.get('g') === '2' ? 2 : 1, note, t: Date.now() });
     if (q.get('same') === '1' && (q.get('pv') || !note)) store.set(TK('builder:picks'), { sig: pickSig(q), pv: q.get('pv') || '', t: Date.now() }); // the questions picked for that link (none: its original questions), never ones left over from earlier
     builder(); window.scrollTo(0, 0);
@@ -45503,8 +45480,6 @@ function builder() {
     el('label', {}, 'Lockdown mode'), el('label', { style: 'display:flex;gap:10px;align-items:center;font-weight:400;margin:0' }, lockIn,
       el('span', { class: 'small' }, 'Full screen required; right-click, copy, and printing blocked; leaving the page hides the questions and is recorded.')),
     leaveLab, leaveBox,
-    el('label', {}, '🕐 Test mode: only during class'), el('label', { style: 'display:flex;gap:10px;align-items:center;font-weight:400;margin:0' }, coIn,
-      el('span', { class: 'small' }, 'Students can only work on it during their own class period. When the bell rings, or if they open it any other time (at home, another class), it locks until you unlock it (Results dashboard, or your PIN on their Chromebook), so anyone who didn’t finish finishes in your room. Their answers are saved.')),
     bonusLab, bonusBox,
     el('label', {}, 'Same questions for everyone'), el('label', { style: 'display:flex;gap:10px;align-items:center;font-weight:400;margin:0' }, sameIn,
       el('span', { class: 'small' }, 'Every student gets the identical questions, numbers, and answer choices (handy for going over it together). Everyone gets every question unless you check the box below it. Then use Try it as a student to swap any question for a new version until it’s exactly what you want. Unchecked = a different version for each student.')), sameShortRow,
@@ -45694,7 +45669,7 @@ function builder() {
       el('p', { class: 'small' }, 'Paste this line inside SETS near the top of practice.html to add it to the assignment menu:'), codeOut), shareBox);
   app.append(out);
   [titleIn, subjSel, orderSel, retriesIn, checksIn, attemptsIn, leaveIn, bonusPctIn].forEach((x) => x.addEventListener('input', update));
-  lockIn.addEventListener('change', update); masterySel.addEventListener('change', update); coIn.addEventListener('change', update);
+  lockIn.addEventListener('change', update); masterySel.addEventListener('change', update);
   sameIn.addEventListener('change', () => { sameShortShow(); update(); }); sameShortIn.addEventListener('change', update);
   hintsIn.addEventListener('change', () => { for (const c of 'henvca') helpIns[c].checked = hintsIn.checked; hintsIn.indeterminate = false; update(); }); // checking Homework help checks all of its parts
   for (const c of 'henvca') helpIns[c].addEventListener('change', () => { syncHelp(); update(); });
@@ -45763,7 +45738,7 @@ function builder() {
     const title = titleIn.value.trim() || 'Custom Practice';
     changedNow = false;
     const prevLast = store.get(TK('builder:last')) || {};
-    const nextLast = { counts, formats, frCounts, bonusCounts, bonusFormats, seq, bonusPct: +bonusPctIn.value || 5, title: titleIn.value, subject: subjSel.value, order: orderSel.value, mastery: +masterySel.value || 0, classOnly: coIn.checked, retries: rtOf(), checks: +checksIn.value || 1, attempts: +attemptsIn.value || 1, leaveLimit: Math.max(0, Math.floor(+leaveIn.value || 0)), lockdown: lockIn.checked, same: sameIn.checked, sameShort: sameIn.checked && sameShortIn.checked, hints: helpNow(), more: moreIn.checked, desmos: desmosIn.checked, shareWork: shareIn.checked, redo: redoSel.value, gen: editId ? saved.gen || 1 : 2, ...(editId ? { editId } : {}) };
+    const nextLast = { counts, formats, frCounts, bonusCounts, bonusFormats, seq, bonusPct: +bonusPctIn.value || 5, title: titleIn.value, subject: subjSel.value, order: orderSel.value, mastery: +masterySel.value || 0, retries: rtOf(), checks: +checksIn.value || 1, attempts: +attemptsIn.value || 1, leaveLimit: Math.max(0, Math.floor(+leaveIn.value || 0)), lockdown: lockIn.checked, same: sameIn.checked, sameShort: sameIn.checked && sameShortIn.checked, hints: helpNow(), more: moreIn.checked, desmos: desmosIn.checked, shareWork: shareIn.checked, redo: redoSel.value, gen: editId ? saved.gen || 1 : 2, ...(editId ? { editId } : {}) };
     const sig = draftSig(nextLast);
     if (sig === store.get(TK('builder:sentSig'))) nextLast.t = prevLast.t || 0;
     else if (opening) { // first look at what was already here: copy it only if it came from loading an assignment just now
@@ -45791,7 +45766,6 @@ function builder() {
     if (at > 1) q.set('attempts', String(at));
     if (at > 1 && redoSel.value === 'missed') q.set('redo', 'missed');
     if (+masterySel.value) q.set('mastery', masterySel.value);
-    if (coIn.checked) q.set('co', '1');
     if (!lockIn.checked) q.set('lock', '0');
     if (sameIn.checked) q.set('same', '1');
     if (sameIn.checked && sameShortIn.checked) q.set('sshort', '1');
