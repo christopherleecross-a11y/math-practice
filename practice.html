@@ -36787,6 +36787,7 @@ function readButton() {
         return el('label', { style: 'display:flex;gap:8px;align-items:flex-start;margin:6px 0;font-weight:400' }, c, el('span', {}, el('b', {}, t), el('br'), el('span', { class: 'small' }, A[k] ? 'Turned on by your teacher' : d))); }),
       el('div', { class: 'small', style: 'margin-top:4px' }, 'Saved with your name, so it follows you to any Chromebook.'));
   };
+  aaRoom();
   const btn = el('button', { id: 'readBtn', type: 'button', title: 'Reading options', 'aria-label': 'Reading options', style: 'position:fixed;left:10px;bottom:14px;z-index:70;width:44px;height:44px;border-radius:22px;border:1px solid var(--line);background:#fff;color:#1d1d1b;font:700 17px system-ui;box-shadow:0 2px 8px rgba(0,0,0,.15);cursor:pointer' }, 'Aa');
   btn.onclick = () => { const open = panel.style.display === 'none'; if (open) draw(); panel.style.display = open ? '' : 'none'; };
   document.addEventListener('click', (e) => { if (panel.style.display !== 'none' && !panel.contains(e.target) && e.target !== btn) panel.style.display = 'none'; });
@@ -38787,6 +38788,16 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document
    answers and worked solutions, 'q' = the questions only. The panel page reads who the student is from this page (never the URL). */
 const REFVIEW = new URLSearchParams(location.search).get('refview') || '';
 const PREVIEW_REF_OFF = !!REFVIEW;
+// the round Aa (reading options) button sits at the bottom left: when the page is narrow enough to reach it (a small window,
+// a split screen, or the 📄 Review panel open), the bottom bar moves its text over so the button doesn't cover it
+function aaRoom() {
+  if (aaRoom.on) return; aaRoom.on = true;
+  const fit = () => { const bar = document.querySelector('.bar'); if (!bar) return; bar.style.paddingLeft = ''; const L = bar.getBoundingClientRect().left;
+    if (L < 62) bar.style.paddingLeft = Math.max(16, Math.round(62 - L + 6)) + 'px'; };
+  try { new ResizeObserver(fit).observe(document.body); } catch {}
+  new MutationObserver(() => { clearTimeout(aaRoom.t); aaRoom.t = setTimeout(fit, 50); }).observe(document.getElementById('app'), { childList: true });
+  addEventListener('resize', fit); setTimeout(fit, 100);
+}
 function toggleRef(force) {
   let p = document.getElementById('refPanel');
   const open = force === undefined ? !(p && p.classList.contains('open')) : !!force;
@@ -39995,7 +40006,26 @@ window.addEventListener('resize', () => {
 
 /* ==== RESULTS DASHBOARD BEGIN ==== */
 /* ---------- teacher results dashboard: reads your Sheet through the script (password in Script properties) ---------- */
-const DASH = { data: null, subject: '', period: '', title: '', student: null, sort: 'name', dir: 1, days: 200, q: '' };
+const DASH = { data: null, subject: '', period: '', title: '', student: null, sort: 'name', dir: 1, days: 200, q: '', range: 'sem', raw: null };
+try { const v = localStorage.getItem(TK('dash:range')); if (v) { DASH.range = v; if (/^\d+$/.test(v)) { DASH.days = +v; } else DASH.days = 400; } else DASH.days = 400; } catch { DASH.days = 400; }
+// 🗓 Semesters: fall is July–December, spring is January–June (same as advisory). Results from other semesters are only hidden.
+const semOf = (d = new Date()) => ({ fall: d.getMonth() >= 6, y: d.getFullYear() });
+const semName = (S) => (S.fall ? 'Fall ' : 'Spring ') + S.y;
+const semPrev = (S) => (S.fall ? { fall: false, y: S.y } : { fall: true, y: S.y - 1 });
+const semSpan = (S) => (S.fall ? [new Date(S.y, 6, 1).getTime(), new Date(S.y + 1, 0, 1).getTime()] : [new Date(S.y, 0, 1).getTime(), new Date(S.y, 6, 1).getTime()]);
+function dashRange() {
+  const now = semOf();
+  if (DASH.range === 'sem') return semSpan(now);
+  if (DASH.range === 'last') return semSpan(semPrev(now));
+  if (DASH.range === 'year') return [semSpan(now.fall ? now : semPrev(now))[0], Infinity];
+  return null; // a number of days: the Sheet already sent only those
+}
+function dashSet(g) {
+  DASH.raw = g; const R = dashRange();
+  if (!R || !g || !g.ok) { DASH.data = g; return; }
+  const inR = (x) => { const t = Number(x && (x.t || x.at)) || 0; return !t || (t >= R[0] && t < R[1]); };
+  DASH.data = { ...g, results: (g.results || []).filter(inR), progress: (g.progress || []).filter(inR), practice: (g.practice || []).filter(inR) };
+}
 const dashPw = { get() { try { return localStorage.getItem(TK('dash:pw')) || sessionStorage.getItem(TK('pin')) || ''; } catch { return ''; } }, set(v) { try { if (v) localStorage.setItem(TK('dash:pw'), v); else { localStorage.removeItem(TK('dash:pw')); localStorage.removeItem(TK('dash:cache')); /* locking also forgets the saved results */ } } catch {} } };
 const perOrder = (p) => { const n = parseInt(p, 10); return isNaN(n) ? 99 : n; };
 // sort students by class period, then last name, then first name ("Smith, Ava" works too; Jr./III are skipped)
@@ -40127,7 +40157,7 @@ async function dashboard() {
   // show the last results this computer loaded right away, then swap in the fresh ones when the Sheet answers
   const cached = dashCache.get(), onDash = () => document.getElementById('title').textContent === 'Results dashboard';
   const note = el('div', { class: 'small', style: 'position:sticky;top:0;z-index:5;background:#fff8e1;border:1px solid #e6c65c;border-radius:8px;padding:6px 10px;margin-bottom:8px' });
-  if (cached) { DASH.data = cached.g; dashRender(); note.textContent = `⏳ Showing results as of ${new Date(cached.at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })} while the newest load…`; app.prepend(note); }
+  if (cached) { dashSet(cached.g); dashRender(); note.textContent = `⏳ Showing results as of ${new Date(cached.at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })} while the newest load…`; app.prepend(note); }
   else app.append(el('div', { class: 'card' }, 'Loading results…'));
   let g;
   try {
@@ -40145,8 +40175,8 @@ async function dashboard() {
     return;
   }
   dashCache.set(g);
-  if (cached && !onDash()) { DASH.data = g; return; } // moved on to another page while it loaded
-  { const y = scrollY; DASH.data = g; dashRender(); if (cached) scrollTo(0, y); }
+  if (cached && !onDash()) { dashSet(g); return; } // moved on to another page while it loaded
+  { const y = scrollY; dashSet(g); dashRender(); if (cached) scrollTo(0, y); }
   if (g.v >= 5 && !(g.v >= 8)) app.prepend(el('div', { class: 'card', style: 'border-left:4px solid #c9a227' }, el('strong', {}, 'Late work isn’t marked yet'),
     el('p', { class: 'small', style: 'margin:4px 0 0' }, 'To show late work in red, paste the new PracticeResults.gs (version 13) into your Apps Script, then Deploy > Manage deployments > Edit > Version: New version > Deploy.')));
   if (!(g.v >= 5)) app.prepend(el('div', { class: 'card', style: 'border-left:4px solid #c0392b' }, el('strong', {}, 'Your Apps Script needs updating'),
@@ -40168,8 +40198,8 @@ function dashWatch() {
     const res = await fetch(CONFIG.SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'dashboard', password: dashPw.get(), days: DASH.days }) });
     const g = await res.json(); if (!g || !g.ok || !DASH.data) return;
     dashCache.set(g);
-    if (document.getElementById('title').textContent !== 'Results dashboard') { DASH.data = g; return; }
-    const y = scrollY; DASH.data = g; dashRender(); scrollTo(0, y);
+    if (document.getElementById('title').textContent !== 'Results dashboard') { dashSet(g); return; }
+    const y = scrollY; dashSet(g); dashRender(); scrollTo(0, y);
   };
   dashTimer = setInterval(async () => {
     if (document.getElementById('title').textContent !== 'Results dashboard' || !dashPw.get() || document.hidden) return;
@@ -40318,7 +40348,10 @@ function dashRender() {
     el('div', {}, el('label', {}, 'Subject'), sel([['', 'All subjects'], ...tabs.map((t) => [t, t])], DASH.subject, (v) => { DASH.subject = v; DASH.title = ''; DASH.student = null; dashRender(); })),
     el('div', {}, el('label', {}, 'Period'), sel([['', 'All periods'], ...periods.map((p) => [p, p + ' period'])], DASH.period, (v) => { DASH.period = v; DASH.sort = 'name'; DASH.dir = 1; dashRender(); })),
     el('div', {}, el('label', {}, 'Assignment'), assignSel = sel([['', 'All assignments (overview)'], ...titles.map((a) => [a.title, a.title])], DASH.title, (v) => { DASH.title = v; DASH.student = null; dashRender(); })),
-    el('div', {}, el('label', {}, 'Show the last'), sel([['30', '30 days'], ['90', '90 days'], ['200', '200 days'], ['400', '400 days']], String(DASH.days), (v) => { DASH.days = +v; dashboard(); })),
+    el('div', {}, el('label', {}, 'Show'), sel([['sem', `This semester (${semName(semOf())})`], ['last', `Last semester (${semName(semPrev(semOf()))})`], ['year', 'Whole school year'], ['30', 'The last 30 days'], ['90', 'The last 90 days']], DASH.range, (v) => {
+      DASH.range = v; try { localStorage.setItem(TK('dash:range'), v); } catch {}
+      const days = /^\d+$/.test(v) ? +v : 400; DASH.title = ''; DASH.student = null;
+      if (days !== DASH.days) { DASH.days = days; dashboard(); } else { dashSet(DASH.raw); dashRender(); } })),
     el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
       el('button', { class: 'btn', style: 'margin-top:0', onclick: dashboard }, 'Refresh'),
       el('button', { class: 'btn secondary', style: 'margin-top:0', onclick: () => { dashPw.set(''); dashLogin(''); } }, 'Lock')));
@@ -40449,6 +40482,37 @@ function aiHelpSettings(st, note) {
       el('label', { style: 'display:flex;gap:6px;align-items:center' }, 'Monthly budget $', bud)),
     el('p', { class: 'small', style: 'margin:6px 0 0' }, spent), out);
 }
+// 🗓 Starting a new semester: a checklist of the Classes & roster steps (open on its own from December to mid-February)
+function semesterCard(card) {
+  const now = new Date(), m = now.getMonth(), d = now.getDate();
+  const S = m === 11 || (m === 0 && d < 1) ? { fall: false, y: now.getFullYear() + 1 } : semOf(now); // in December, get ready for spring
+  const near = m === 11 || m === 0 || (m === 1 && d <= 15) || m === 7;
+  const key = (i) => TK(`sem:${semName(S)}:${i}`);
+  const go = (title) => { const c = [...app.querySelectorAll('.card')].find((x) => x.textContent.trim().startsWith(title)); if (c) { c.scrollIntoView({ behavior: 'smooth', block: 'start' }); c.style.outline = '3px solid #c9a227'; setTimeout(() => (c.style.outline = ''), 2500); } };
+  const btn = (t, f) => el('button', { class: 'btn secondary', type: 'button', style: 'margin:4px 0 0;padding:4px 12px', onclick: f }, t);
+  const steps = [
+    ['New Google Classroom classes this semester?', 'Type each new class’s period in 🏫 Your Google Classroom classes, and clear the period on last semester’s classes. (Same classes as before? Skip this.)', btn('Go there', () => go('🏫 Your Google Classroom classes'))],
+    ['Refresh the roster', 'New students can sign in, students who left drop off the sign-in list, and nicknames you typed are kept.', btn('🔄 Refresh roster now', () => { const b = [...app.querySelectorAll('button')].find((x) => /Refresh roster from Classroom/.test(x.textContent)); go('👥 Roster'); if (b && !b.disabled) b.click(); })],
+    ['Students who changed periods', 'On the Results dashboard, open ➕ Add or move a student. They sign in under their new period from then on.', btn('Open it', () => { DASH.rosOpen = true; dashboard(); })],
+    ['Nicknames for new students', 'If a new student goes by another name (or Sylogist spells it differently), add it in 👥 Roster so Fill Sylogist and the results match them.', btn('Go there', () => go('👥 Roster'))],
+    ['Accommodations for new students', 'Set up any IEP or 504 accommodations for students who are new to your classes.', btn('Go there', () => go('🧩 Accommodations'))],
+    CONFIG.SIGNIN_URL ? ['Student codes for new students', 'Print code slips for students who are new, so they can see their grades at home.', btn('Go there', () => go('🔑 Student codes'))] : null,
+  ].filter(Boolean);
+  const done = () => steps.filter((_, i) => { try { return localStorage.getItem(key(i)) === '1'; } catch { return false; } }).length;
+  const count = el('span', { class: 'small', style: 'margin-left:8px' });
+  const upd = () => { count.textContent = `${done()} of ${steps.length} done`; };
+  const box = el('details', { class: 'card' }, el('summary', { style: 'cursor:pointer' }, el('strong', { style: 'font-size:1.1em' }, `🗓 Starting a new semester (${semName(S)})`), count));
+  if (near && done() < steps.length) box.open = true;
+  box.append(el('p', { class: 'small', style: 'margin:8px 0' }, 'Nothing here deletes anything. Your built assignments carry over as they are, and last semester’s results stay on your Sheet: the Results dashboard shows this semester by default (pick Last semester or Whole school year in its Show menu).'));
+  steps.forEach(([t, d2, b], i) => {
+    const cb = el('input', { type: 'checkbox', style: 'width:20px;height:20px;margin-top:2px;flex:none' }); try { cb.checked = localStorage.getItem(key(i)) === '1'; } catch {}
+    const tt = el('strong', { style: cb.checked ? 'text-decoration:line-through;opacity:.6' : '' }, t);
+    cb.onchange = () => { try { localStorage.setItem(key(i), cb.checked ? '1' : '0'); } catch {} tt.style.cssText = cb.checked ? 'text-decoration:line-through;opacity:.6' : ''; upd(); };
+    box.append(el('div', { style: 'display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line)' }, cb, el('div', {}, tt, el('div', { class: 'small' }, d2), b)));
+  });
+  upd();
+  return box;
+}
 async function classesScreen() {
   teacherNav('classes');
   document.getElementById('title').textContent = 'Classes & roster';
@@ -40472,6 +40536,7 @@ async function classesScreen() {
   const td = (...k) => el('td', { style: 'padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:middle' }, ...k);
   const perList = el('datalist', { id: 'perChoices' }, ...PERIOD_CHOICES.map((p) => el('option', { value: p })));
 
+  app.append(semesterCard(card));
   // 1. Classroom classes ↔ periods
   { const out = el('div', {});
     const box = card('🏫 Your Google Classroom classes', perList,
@@ -44374,6 +44439,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-16', text: 'Classes & roster: a new 🗓 Starting a new semester checklist (new Classroom classes, refresh the roster, move students, nicknames, accommodations, code slips), with a button for each step. Results dashboard: the Show menu now picks This semester, Last semester, or Whole school year (it starts on this semester; nothing is deleted).' },
   { date: '2026-12-16', text: '📄 Review beside the test, “Their own completed review”: students now also see their Show-your-work lines (as they typed them) and anything they drew, on the figures and on the work pad, for every question.' },
   { date: '2026-12-16', text: '3.1 “Identify all pairs of a type”: the angles are now numbered a few different ways, so the 📘 Worked example can show the same kind of pair as the student’s question (before, a student asked about consecutive interior angles never saw a consecutive interior example).', subjects: ['geometry'] },
   { date: '2026-12-16', text: 'Build an assignment: new 📄 Review beside the test. Paste a review’s student link and pick what it shows: the student’s own completed review (their answers marked ✓/✗), their version with answers and worked solutions, or the questions only. Students get a 📄 Review button that opens it on one side of the screen with the test on the other; Lockdown mode doesn’t count it as leaving.' },
@@ -44538,6 +44604,7 @@ function helpScreen(open) {
         [B('Find a topic: '), 'type it in the search box above the list of question types (for example, “vertical and horizontal lines” or “9.4”). Only the matching question types show; clear the box to see everything again.'],
         ['Choose the settings above the list: tries per question, attempts, ', B('Lockdown mode'), ' (for tests), ', B('Homework help'), ' (hints, worked examples, videos, TI-Nspire steps, AI mistake help, and notes — pick any of them, and leave it off for tests), and the Desmos calculator.'],
         [B('📄 Review beside the test'), ' (Build an assignment): paste the review’s student link and pick what students see: their own completed review (answers marked ✓/✗, their typed work and drawings; the worked solutions too if they turned it in), their version with answers and worked solutions, or the questions only. They open it with the 📄 Review button; it sits beside the test, and Lockdown mode doesn’t count it as leaving. Nothing on the review side is graded or saved.'],
+        [B('🗓 New semester'), ': Classes & roster has a checklist of what to do when a semester starts, with a button for each step. The Results dashboard’s Show menu picks This semester (the default), Last semester, Whole school year, or the last 30 or 90 days. Fall is July–December and spring is January–June; other semesters’ results are only hidden, never deleted.'],
         [B('⏸ Pause it'), ' (an assignment on the Results dashboard): locks out everyone who hasn’t turned it in, at school or at home, until you unlock them (Unlock in the Locked list, or your PIN on their Chromebook). Pick a period first to pause just that period. ▶ Resume for everyone undoes it.'],
         [B('🎯 Mastery mode'), ' (like IXL’s SmartScore): pick a goal of 80, 90 or 100. Students get one question at a time, made fresh from the question types you chose, and a SmartScore that rises with right answers (more slowly past 70 and 90) and drops with misses. After a miss they see the worked solution. Reaching the goal is 100%; turning it in short of it is the SmartScore ÷ the goal.'],
         ['Click ', B('Try it as a student'), ' to see exactly what students will get. Nothing you do there is graded. Its ', B('🖨 Study guide with solutions'), ' button makes a printable page of every question with its answer and worked solution (with Same questions for everyone, it matches what the class gets).'],
