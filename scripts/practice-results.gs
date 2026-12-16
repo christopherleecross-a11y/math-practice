@@ -88,7 +88,7 @@
  * Without the password the script returns nothing, so students can't see anyone's scores. After 10 wrong
  * passwords in 15 minutes it stops answering for 15 minutes. This Sheet still stores everything.
  */
-var SCRIPT_BUILD = '2026-12-13.1'; // which copy this is (Check for updates now shows it)
+var SCRIPT_BUILD = '2026-12-16.1'; // which copy this is (Check for updates now shows it)
 
 
 // Each subject gets its own tab (Geometry, Pre-Calculus, ACT Prep). Created automatically.
@@ -212,6 +212,7 @@ function doPost(e) {
     try { out = logVisit_(d); } catch (err) { out = { ok: false, error: String(err) }; }
     return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
   }
+  if (d.action === 'practiceLog') { let out; try { out = practiceLog_(d); } catch (err) { out = { ok: false, error: String(err) }; } return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON); }
   if (d.action === 'myGrades') { let out; try { out = myGrades_(d); } catch (err) { out = { ok: false, error: String(err) }; } return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON); }
   if (d.action === 'myWork') { // the results page asks for the link to the work Doc that was just shared with this student
     let url = '';
@@ -940,6 +941,8 @@ function setupOp_(d) {
   if (op === 'reportDone') return reportDone_(d);
   if (op === 'accList') return { ok: true, acc: accRows_().map(function (r) { return { id: r.id, period: r.period, name: r.name, acc: r.acc }; }) };
   if (op === 'accSave') return accSave_(d);
+  if (op === 'goalSave') return goalSave_(d);
+  if (op === 'goalDelete') return goalDelete_(d);
   if (op === 'codesList') return codesList_();
   if (op === 'codeNew') return codeNew_(d);
   if (op === 'mapList') return { ok: true, rows: mapRows_().map(function (r) { return { id: r.id, period: r.period, name: r.name, v: r.v }; }) };
@@ -1032,7 +1035,7 @@ function newSchoolYear_(d) {
       const head = sh.getRange(1, 1, 1, 12).getValues()[0];
       if (head[0] === 'Timestamp' && head[11] === 'Set key') { cleared += sh.getLastRow() - 1; clearBody(sh); }
     });
-    ['Progress', POSTED_TAB, MOVED_TAB, UNMATCHED_TAB, VISIT_TAB, CODES_TAB].forEach(function (n) { clearBody(ss.getSheetByName(n)); });
+    ['Progress', POSTED_TAB, MOVED_TAB, UNMATCHED_TAB, VISIT_TAB, CODES_TAB, PRACTICE_TAB, GOALS_TAB].forEach(function (n) { clearBody(ss.getSheetByName(n)); });
     // the Assignments tab keeps the builder's saved assignments, minus an unfinished draft
     const a = ss.getSheetByName('Assignments');
     if (a && a.getLastRow() > 1) { const v = a.getRange(2, 1, a.getLastRow() - 1, 1).getValues(); for (let i = v.length - 1; i >= 0; i--) if (String(v[i][0]) === '_draft') a.getRange(i + 2, 1, 1, a.getLastColumn()).clearContent(); }
@@ -1627,7 +1630,8 @@ function dashboard_(d) {
     });
   }
   let lateDays = {}; try { accRows_().forEach(function (r) { const a = accClean_(r.acc); if (a.late) { if (r.id) lateDays['id:' + r.id] = a.late; lateDays[r.period + '\n' + normName_(r.name)] = a.late; } }); } catch (e) {}
-  return { ok: true, v: 10, visits: visits, results: results, progress: progress, posted: posted, roster: roster, dues: dues, lateDays: lateDays, now: Date.now() };
+  let practice = [], goals = []; try { practice = practiceRows_(since); goals = goalRows_(); } catch (e) {}
+  return { ok: true, v: 11, visits: visits, results: results, progress: progress, posted: posted, roster: roster, dues: dues, lateDays: lateDays, practice: practice, goals: goals, now: Date.now() };
 }
 // Due dates of assignments posted to Classroom from this Sheet: { "<assignment key>\n<period>": due time in ms }.
 // Postings made before this version have no Due cell yet: those are looked up in Classroom once (a few per load) and saved.
@@ -2132,7 +2136,7 @@ function myGrades_(d) {
       if (!(t >= since) || !isMe(String(r[1]), r[2])) return;
       const it = item(String(r[11] || r[3]), String(r[1]), String(r[3])), m = work[i] && /HYPERLINK\("([^"]+)"/.exec(work[i][0]);
       it.tab = sh.getName();
-      it.tries.push({ t: t, score: Number(r[4]) || 0, total: Number(r[5]) || 0, pct: Number(r[6]) || 0, work: m ? m[1] : '' });
+      it.tries.push({ t: t, score: Number(r[4]) || 0, total: Number(r[5]) || 0, pct: Number(r[6]) || 0, work: m ? m[1] : '', detail: String(r[7] || '').slice(0, 3000), set: String(r[11] || '') }); // detail+set: which skills, for My skills and goals
     });
   });
   progressSummaries_(ss.getSheetByName('Progress'), since).forEach(function (o) {
@@ -2155,7 +2159,8 @@ function myGrades_(d) {
       late: !!(it.due && (first ? first.t : Date.now()) > it.due + late * 864e5), started: it.started, when: first ? first.t : it.started ? it.started.t : it.posted || 0 };
   }).filter(function (x) { return x.title; });
   out.sort(function (a, b) { return (b.when || 0) - (a.when || 0); });
-  return { ok: true, name: me[0] ? me[0].full : p.n || '', items: out };
+  const goals = goalRows_().filter(function (g) { return !g.periods.length || g.periods.some(function (x) { return periods[x]; }); });
+  return { ok: true, name: me[0] ? me[0].full : p.n || '', items: out, goals: goals };
 }
 
 /* ---------- 🔑 Student codes: open "My assignments & grades" without Google sign-in ----------
@@ -2203,6 +2208,62 @@ function codePass_(code) {
   if (!id) return null;
   const rows = rosterRows_().filter(function (r) { return r.id === id; }); if (!rows.length) return null;
   return { rid: id, ps: rows.map(function (r) { return r.period; }), n: String(rows[0].full) };
+}
+
+/* ---------- 🏠 At-home practice log: ungraded practice (ACT page, Try another, My skills, Missed questions, Lesson library) ----------
+   Counts only, no grades: when, who, what, questions answered and right, minutes. Hidden tab, cleared at the end of the year. */
+const PRACTICE_TAB = 'Practice log';
+function practiceLog_(d) {
+  let period = String(d.period || '').slice(0, 20), name = String(d.name || '').slice(0, 80), rid = '';
+  if (d.token) { try { signinCheck_(d); if (d.signin === 'google' && d.rid) { const p = readPass_(d.token) || {}; rid = String(d.rid); name = p.n || name; period = (p.ps && p.ps[0]) || period; } } catch (e) {} }
+  else if (d.code) { const p = codePass_(d.code); if (p) { rid = p.rid; name = p.n; period = p.ps[0]; } }
+  if (!name) return { ok: false };
+  if (rid) { const r = rosterRows_().filter(function (x) { return x.id === rid; })[0]; if (r) { name = r.full; period = r.period; } }
+  const ss = SpreadsheetApp.getActiveSpreadsheet(); let sh = ss.getSheetByName(PRACTICE_TAB);
+  if (!sh) { sh = ss.insertSheet(PRACTICE_TAB); sh.appendRow(['When', 'Period', 'Name', 'What', 'Kind', 'Answered', 'Right', 'Minutes', 'Roster ID']); sh.getRange(1, 1, 1, 9).setFontWeight('bold'); try { sh.hideSheet(); } catch (e) {} }
+  const n = Math.max(0, Math.min(200, Number(d.answered) || 0)); if (!n) return { ok: true };
+  sh.appendRow([new Date(), period, name, String(d.title || '').slice(0, 100), String(d.kind || '').slice(0, 12), n, Math.max(0, Math.min(n, Number(d.right) || 0)), Math.max(0, Math.min(300, Math.round(Number(d.minutes) || 0))), rid]);
+  return { ok: true };
+}
+function practiceRows_(since) {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PRACTICE_TAB), out = [];
+  if (!sh || sh.getLastRow() < 2) return out;
+  sh.getRange(2, 1, sh.getLastRow() - 1, 8).getValues().forEach(function (r) {
+    const t = r[0] instanceof Date ? r[0].getTime() : Date.parse(r[0]); if (!(t >= since)) return;
+    out.push({ t: t, period: String(r[1]), name: String(r[2]), title: String(r[3]), kind: String(r[4]), n: Number(r[5]) || 0, right: Number(r[6]) || 0, min: Number(r[7]) || 0 });
+  });
+  return out;
+}
+/* ---------- 🎯 Skill goals: "Strong on these skills by Friday" (teacher sets; students see a checklist) ---------- */
+const GOALS_TAB = 'Skill goals';
+function goalsSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet(); let sh = ss.getSheetByName(GOALS_TAB);
+  if (!sh) { sh = ss.insertSheet(GOALS_TAB); sh.appendRow(['ID', 'Title', 'Periods', 'Skills', 'Target', 'Due', 'Made']); sh.getRange(1, 1, 1, 7).setFontWeight('bold'); sh.getRange('A:F').setNumberFormat('@'); try { sh.hideSheet(); } catch (e) {} }
+  return sh;
+}
+function goalRows_() {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(GOALS_TAB), out = [];
+  if (!sh || sh.getLastRow() < 2) return out;
+  sh.getRange(2, 1, sh.getLastRow() - 1, 6).getValues().forEach(function (r) { if (!r[0]) return;
+    out.push({ id: String(r[0]), title: String(r[1]), periods: String(r[2] || '').split(',').filter(String), skills: String(r[3] || '').split(',').filter(String), target: Number(r[4]) || 0.85, due: Number(r[5]) || 0 }); });
+  return out;
+}
+function goalSave_(d) {
+  const g = d.goal || {}; if (!g.title || !g.skills || !g.skills.length) return { ok: false, error: 'A goal needs a title and at least one skill.' };
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const sh = goalsSheet_(), id = String(g.id || ('g' + Date.now().toString(36)));
+    const row = [id, String(g.title).slice(0, 100), (g.periods || []).join(','), g.skills.slice(0, 60).join(','), Number(g.target) || 0.85, String(Number(g.due) || ''), new Date()];
+    const n = sh.getLastRow() - 1, ids = n > 0 ? sh.getRange(2, 1, n, 1).getValues().map(function (r) { return String(r[0]); }) : [], at = ids.indexOf(id);
+    if (at >= 0) sh.getRange(at + 2, 1, 1, 7).setValues([row]); else sh.appendRow(row);
+    return { ok: true, id: id, goals: goalRows_() };
+  } finally { lock.releaseLock(); }
+}
+function goalDelete_(d) {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(GOALS_TAB); if (!sh || sh.getLastRow() < 2) return { ok: true, goals: [] };
+  const ids = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]); }), at = ids.indexOf(String(d.id || ''));
+  if (at >= 0) sh.deleteRow(at + 2);
+  return { ok: true, goals: goalRows_() };
 }
 
 function myAcc_(d) {

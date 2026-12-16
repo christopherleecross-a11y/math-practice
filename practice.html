@@ -37535,6 +37535,7 @@ function startScreen0(teacher = false) {
 }
 
 async function begin(setKey, period, name, teacher, teacherAttempt = 1, rid = null, noCloud = false) {
+  if (!teacher && !PREVIEW && name) { try { localStorage.setItem(TK('me'), JSON.stringify({ period, name })); } catch {} } // who this device's ungraded practice belongs to
   if (!mathReady) { app.innerHTML = '<div class="card">Loading…</div>'; await mathLoading; }
   document.getElementById('title').textContent = SETS[setKey].title;
   document.getElementById('subtitle').textContent = `${SUBJECTS[SETS[setKey].subject] || ''} · ${name}${PREVIEW && period === 'Preview' ? '' : ` · ${period} period`}` + (REVIEW ? ' · practice, not graded' : PREVIEW ? ' · preview, not saved' : '');
@@ -37574,7 +37575,7 @@ async function begin(setKey, period, name, teacher, teacherAttempt = 1, rid = nu
     } catch {}
   });
   const ps = !teacher && rid ? signinPass() : null;
-  state = { origQs, setKey, period, name, rid, token: ps && ps.rid === rid ? ps.token : null, qs, sig, version, seedStr, key, base, meta, attempt, attempts, retries, checks: Math.max(1, Math.floor(+setting(setKey, 'checks') || 1)), misses: (!teacher && saved.misses) || {}, fresh: {}, teacher, hints: helpOf(setting(setKey, 'hints')), desmos: !!setting(setKey, 'desmos') && !!CONFIG.DESMOS_KEY, hintUsed: saved.hintUsed || {}, exUsed: saved.exUsed || {},
+  state = { openedAt: Date.now(), origQs, setKey, period, name, rid, token: ps && ps.rid === rid ? ps.token : null, qs, sig, version, seedStr, key, base, meta, attempt, attempts, retries, checks: Math.max(1, Math.floor(+setting(setKey, 'checks') || 1)), misses: (!teacher && saved.misses) || {}, fresh: {}, teacher, hints: helpOf(setting(setKey, 'hints')), desmos: !!setting(setKey, 'desmos') && !!CONFIG.DESMOS_KEY, hintUsed: saved.hintUsed || {}, exUsed: saved.exUsed || {},
     answers: Array.from({ length: qs.length }, (_, i) => (carried[i] ? carried[i].a : saved.answers && saved.answers[i] !== undefined ? saved.answers[i] : null)),
     submitted: !teacher && saved.submitted ? saved.submitted : null,
     started: saved.started || Date.now(), tabAways: saved.tabAways || 0,
@@ -37933,6 +37934,7 @@ async function myGradesScreen() {
     panels.a = box; panels.s = stuSkillsPanel(its); panels.m = stuMissedPanel(its); panels.l = stuLibraryPanel(its);
     box.before(tabBar); box.after(panels.s, panels.m, panels.l); show('a');
   }
+  { const gc = stuGoalsCard(g.goals, g.items || []); if (gc) box.before(gc); }
   if (!pass && code) box.append(el('div', { class: 'small', style: 'text-align:right;margin:-4px 0 6px' }, 'Opened with your student code · ', el('a', { href: '#', style: 'color:var(--accent);font-weight:600', onclick: (e) => { e.preventDefault(); try { localStorage.removeItem(TK('grades:code')); } catch {} myGradesScreen(); } }, 'Not you? Forget the code on this device')));
   const items = g.items || [], when = (t) => (t ? new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' }) : '');
   const pct = (x) => (x == null ? '' : Math.round(100 * x) + '%');
@@ -37958,6 +37960,170 @@ async function myGradesScreen() {
     tb.append(el('tr', { style: x.status !== 'done' && x.late ? 'background:#fdecea' : '' }, c(el('div', {}, el('strong', {}, x.title), x.subject ? el('div', { class: 'small' }, x.subject) : '')), c(status), c(score), c(x.due ? when(x.due) : '', 'white-space:nowrap'), c(act, 'white-space:nowrap')));
   });
   box.append(el('div', { style: 'overflow-x:auto' }, tb));
+}
+
+/* ---------- 🏠 At-home practice log (student side) ----------
+   Ungraded practice (review=1) reports counts only — questions answered and right, minutes — once, when the student turns it in
+   or leaves the page. Who: their Google sign-in, their student code, or the name they last used on an assignment on this device. */
+let PRACTICE_SENT = false;
+function practiceLogSend(pts) {
+  if (!REVIEW || PRACTICE_SENT || !state || !state.qs || !CONFIG.SCRIPT_URL) return;
+  const n = pts ? state.qs.length : state.qs.filter((q, i) => state.status[i] || isAnswered(q, state.answers[i])).length;
+  const right = pts ? pts.filter((x) => x >= 1).length : Object.values(state.status).filter((v) => v === 'correct').length;
+  if (!n) return;
+  let me = null, code = ''; try { me = JSON.parse(localStorage.getItem(TK('me')) || 'null'); code = localStorage.getItem(TK('grades:code')) || ''; } catch {}
+  const pass = signinPass();
+  if (!pass && !code && !(me && me.name)) return; // nobody to credit it to
+  const S = SETS[state.setKey] || {}, body = { action: 'practiceLog', title: S.title || 'Practice', kind: S.act ? 'act' : 'review', answered: n, right, minutes: Math.round((Date.now() - (state.openedAt || Date.now())) / 60000),
+    ...(pass ? { token: pass.token } : code ? { code } : { period: me.period, name: me.name }) };
+  PRACTICE_SENT = true;
+  try { navigator.sendBeacon(CONFIG.SCRIPT_URL, new Blob([JSON.stringify(body)], { type: 'text/plain;charset=utf-8' })); } catch {}
+}
+window.addEventListener('pagehide', () => { try { practiceLogSend(null); } catch {} });
+
+/* ---------- Skills from turned-in work (shared by the skill grid, practice report and goals) ----------
+   rows: results rows {period, name, title, set, detail, pct, ...}; best try per student per assignment → { who: { tpl: { n, pts } } } */
+function skillTable(rows) {
+  const best = Object.values(rows.reduce((m, r) => { const k = r.title + '|' + who(r.period, r.name); (m[k] = m[k] || []).push(r); return m; }, {})).map((rs) => bestRows(rs)[0]).filter(Boolean);
+  const out = {};
+  best.forEach((r) => { const ids = dashTplIds(r.set, r.detail); if (!ids) return; const k = who(r.period, r.name), o = (out[k] = out[k] || {});
+    parseDetail(r.detail).forEach((d) => { const id = ids[d.n - 1]; if (!id || d.bonus || !TEMPLATES[id]) return; const c = (o[id] = o[id] || { n: 0, pts: 0 }); c.n++; c.pts += d.pts; }); });
+  return out;
+}
+const skillLevel = (c, target = 0.85) => (!c || !c.n ? 'none' : c.pts / c.n >= target ? 'strong' : c.pts / c.n >= 0.6 ? 'mid' : 'weak');
+const typeInfo = (id) => QUESTION_TYPES.find((t) => t.id === id) || { label: id, section: '' };
+const secSort = (a, b) => String(a).localeCompare(String(b), 'en', { numeric: true });
+
+/* ---------- 🧩 Class skill grid (Results dashboard) ---------- */
+const SG = { period: '', ch: '', goal: '' };
+function skillGridScreen() {
+  const D = DASH.data; app.innerHTML = ''; document.getElementById('title').textContent = 'Skill grid';
+  const back = el('button', { class: 'btn secondary', type: 'button', style: 'margin:0' }, '← Results dashboard'); back.onclick = () => dashRender();
+  const res = D.results.filter((r) => !DASH.subject || r.tab === DASH.subject);
+  const pers = [...new Set([...(D.roster || []).map((r) => r.period), ...res.map((r) => r.period)])].filter(Boolean).sort((a, b) => perOrder(a) - perOrder(b));
+  if (!SG.period || !pers.includes(SG.period)) SG.period = pers.includes(livePeriodNow()) ? livePeriodNow() : pers[0] || '';
+  const T = skillTable(res.filter((r) => r.period === SG.period)), goals = D.goals || [], goal = goals.find((g) => g.id === SG.goal);
+  const allIds = [...new Set(Object.values(T).flatMap((o) => Object.keys(o)))];
+  const chOf = (id) => (typeInfo(id).section.match(/^\S+/) || [''])[0].replace(/\.\d+$/, '');
+  const chs = [...new Set(allIds.map(chOf))].filter(Boolean).sort(secSort);
+  if (SG.ch && !chs.includes(SG.ch)) SG.ch = '';
+  if (!SG.ch && !goal && chs.length) SG.ch = chs[chs.length - 1];
+  const ids = goal ? goal.skills.filter((id) => TEMPLATES[id]) : allIds.filter((id) => !SG.ch || chOf(id) === SG.ch).sort((a, b) => secSort(typeInfo(a).section, typeInfo(b).section) || typeInfo(a).label.localeCompare(typeInfo(b).label));
+  const perSel = el('select', { style: 'width:auto' }, ...pers.map((p) => el('option', { value: p }, `${p} period`))); perSel.value = SG.period; perSel.onchange = () => { SG.period = perSel.value; skillGridScreen(); };
+  const chSel = el('select', { style: 'width:auto' }, el('option', { value: '' }, 'All chapters'), ...chs.map((c) => el('option', { value: c }, `Chapter ${c}`))); chSel.value = SG.ch; chSel.onchange = () => { SG.ch = chSel.value; SG.goal = ''; skillGridScreen(); };
+  const gSel = el('select', { style: 'width:auto' }, el('option', { value: '' }, 'No goal'), ...goals.map((g) => el('option', { value: g.id }, '🎯 ' + g.title))); gSel.value = SG.goal; gSel.onchange = () => { SG.goal = gSel.value; skillGridScreen(); };
+  app.append(el('div', { class: 'card' }, el('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, back, perSel, chSel, goals.length ? gSel : '', el('button', { class: 'btn secondary', type: 'button', style: 'margin:0', onclick: () => goalsScreen() }, '🎯 Skill goals')),
+    el('p', { class: 'small', style: 'margin:8px 0 0' }, 'Each cell is how a student did on that skill across everything turned in (best try on each assignment): ', el('b', { style: 'color:#2e7d32' }, 'green'), ' 85% or better, ', el('b', { style: 'color:#b26a00' }, 'yellow'), ' 60–84%, ', el('b', { style: 'color:#c0392b' }, 'red'), ' under 60%, blank not yet. Click a skill’s name for a practice link for the students who are struggling with it.')));
+  const roster = (D.roster || []).filter((r) => r.period === SG.period).map((r) => r.full);
+  Object.keys(T).forEach((k) => { const nm = res.find((r) => who(r.period, r.name) === k); if (nm && !roster.some((x) => who(SG.period, x) === k)) roster.push(nm.name); });
+  roster.sort((a, b) => lastFirst(a).localeCompare(lastFirst(b)));
+  const card = el('div', { class: 'card' });
+  if (!ids.length) { card.append(el('p', {}, goal ? 'This goal has no skills.' : 'No skills to show yet for this period (skills come from assignments turned in since late November).')); app.append(card); return; }
+  const col = { strong: '#d7ecd2', mid: '#fbf1dc', weak: '#f9e1de', none: '#fff' };
+  const thS = 'padding:4px 6px;border-bottom:1px solid var(--line);font-size:12px;font-weight:600;vertical-align:bottom;min-width:70px;max-width:110px;text-align:center';
+  const head = el('tr', {}, el('th', { style: 'position:sticky;left:0;background:#fff;text-align:left;padding:4px 6px;border-bottom:1px solid var(--line)' }, 'Student'), goal ? el('th', { style: thS }, 'Goal') : '',
+    ...ids.map((id) => { const I = typeInfo(id), a = el('a', { href: '#', style: 'color:var(--accent)' }, I.label); a.onclick = (e) => { e.preventDefault(); sgSkillPop(id, T, roster); };
+      return el('th', { style: thS, title: I.section }, el('div', { class: 'small', style: 'color:var(--muted);font-weight:400' }, (I.section.match(/^\S+/) || [''])[0]), a); }));
+  const tb = el('table', { style: 'border-collapse:collapse;font-size:14px' }, head);
+  roster.forEach((nm) => {
+    const o = T[who(SG.period, nm)] || {}, done = goal ? ids.filter((id) => skillLevel(o[id], goal.target) === 'strong').length : 0;
+    tb.append(el('tr', {}, el('td', { style: 'position:sticky;left:0;background:#fff;padding:4px 6px;border-bottom:1px solid #eee;white-space:nowrap;font-weight:600' }, nm),
+      goal ? el('td', { style: `text-align:center;border-bottom:1px solid #eee;font-weight:700;color:${done === ids.length ? '#2e7d32' : 'inherit'}` }, `${done}/${ids.length}`) : '',
+      ...ids.map((id) => { const c = o[id], L = skillLevel(c, goal ? goal.target : 0.85); return el('td', { style: `text-align:center;padding:4px;border:1px solid #fff;background:${col[L]}`, title: c ? `${Math.round(c.pts * 10) / 10} of ${c.n} right` : 'not yet' }, c ? pctT(c.pts / c.n) : ''); })));
+  });
+  card.append(el('div', { style: 'overflow-x:auto' }, tb)); app.append(card);
+}
+function sgSkillPop(id, T, roster) {
+  const I = typeInfo(id), low = roster.filter((nm) => { const c = (T[who(SG.period, nm)] || {})[id]; return !c || c.pts / c.n < 0.85; });
+  const link = reviewLink([[id, 4]], 'Practice: ' + I.label, I.subject), inp = el('input', { type: 'text', readonly: true, value: link, style: 'width:100%' });
+  const box = el('div', { class: 'card', style: 'position:fixed;left:50%;top:18%;transform:translateX(-50%);z-index:60;max-width:560px;width:92%;box-shadow:0 8px 30px rgba(0,0,0,.3)' },
+    el('h3', { style: 'margin:0 0 6px' }, I.label), el('div', { class: 'small' }, I.section),
+    el('p', {}, `Not yet strong (${low.length}): `, low.join(', ') || 'nobody — everyone is strong on this.'),
+    el('p', { class: 'small', style: 'margin:6px 0 4px' }, 'An ungraded practice link for this skill (4 questions, new numbers, hints and worked examples). Post it for these students, or put it on the TV:'), inp,
+    el('div', { style: 'display:flex;gap:8px;margin-top:8px' }, el('button', { class: 'btn', type: 'button', style: 'margin:0', onclick: () => { inp.select(); try { navigator.clipboard.writeText(link); } catch {} } }, 'Copy link'), el('button', { class: 'btn secondary', type: 'button', style: 'margin:0', onclick: () => box.remove() }, 'Close')));
+  app.append(box);
+}
+
+/* ---------- 🏠 At-home practice report (Results dashboard) ---------- */
+function practiceReportCard() {
+  const D = DASH.data, P = (D.practice || []).filter((p) => !DASH.period || p.period === DASH.period), since = Date.now() - 14 * 864e5;
+  const card = el('div', { class: 'card' }, el('strong', {}, '🏠 At-home practice (last 14 days)'),
+    el('p', { class: 'small', style: 'margin:4px 0 8px' }, 'Ungraded practice students did on their own (ACT practice, Try another, My skills, Missed questions, Lesson library). Counts only, nothing graded. A student shows up once they’ve used an assignment, their student code, or Google sign-in on that device.'));
+  const recent = P.filter((p) => p.t >= since);
+  if (!recent.length) { card.append(el('p', { class: 'small', style: 'margin:0' }, D.practice ? 'No practice yet.' : 'Your Sheet’s script is still updating to add this (within about 10 minutes).')); return card; }
+  const by = {}; recent.forEach((p) => { const k = who(p.period, p.name), b = (by[k] = by[k] || { name: p.name, period: p.period, s: 0, n: 0, r: 0, m: 0, act: 0, last: 0 }); b.s++; b.n += p.n; b.r += p.right; b.m += p.min; if (p.kind === 'act') b.act++; b.last = Math.max(b.last, p.t); });
+  const rows = Object.values(by).sort((a, b) => b.n - a.n);
+  card.append(dashTable([
+    { k: 'name', t: 'Student', sort: (r) => lastFirst(r.name) }, { k: 'period', t: 'Period', sort: (r) => perOrder(r.period) },
+    { k: 's', t: 'Sessions', desc: true }, { k: 'n', t: 'Questions', desc: true }, { k: 'pct', t: 'Right', desc: true, sort: (r) => r.r / (r.n || 1), show: (r) => pctT(r.r / (r.n || 1)) },
+    { k: 'm', t: 'Minutes', desc: true }, { k: 'act', t: 'ACT', desc: true }, { k: 'last', t: 'Last', desc: true, show: (r) => dashDate(r.last) },
+  ], rows));
+  return card;
+}
+
+/* ---------- 🎯 Skill goals (teacher sets; students see a checklist on their grades page) ---------- */
+function goalsScreen() {
+  const D = DASH.data; app.innerHTML = ''; document.getElementById('title').textContent = 'Skill goals';
+  const back = el('button', { class: 'btn secondary', type: 'button', style: 'margin:0' }, '← Skill grid'); back.onclick = () => skillGridScreen();
+  const list = el('div', {}), msg = el('div', { class: 'small' });
+  const drawList = () => { list.innerHTML = ''; (D.goals || []).forEach((g) => list.append(el('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--line)' },
+    el('div', { style: 'flex:1;min-width:240px' }, el('strong', {}, '🎯 ' + g.title), el('div', { class: 'small' }, `${g.skills.length} skills · ${g.target >= 0.85 ? 'Strong (85%+)' : 'Getting there (60%+)'}${g.due ? ' · due ' + new Date(g.due).toLocaleDateString() : ''} · ${g.periods.length ? g.periods.join(', ') + ' period' : 'all periods'}`)),
+    el('button', { class: 'btn secondary', type: 'button', style: 'margin:0', onclick: () => { SG.goal = g.id; skillGridScreen(); } }, 'See progress'),
+    el('button', { class: 'btn secondary', type: 'button', style: 'margin:0', onclick: () => edit(g) }, 'Edit'),
+    el('button', { class: 'btn secondary', type: 'button', style: 'margin:0', onclick: async () => { if (!confirm(`Delete the goal “${g.title}”?`)) return; const r = await setupPost('goalDelete', { id: g.id }).catch(() => null); if (r && r.ok) { D.goals = r.goals; drawList(); } } }, 'Delete'))));
+    if (!(D.goals || []).length) list.append(el('p', { class: 'small' }, 'No goals yet.')); };
+  const form = el('div', {});
+  const edit = (g) => {
+    form.innerHTML = ''; g = g || { title: '', periods: [], skills: [], target: 0.85, due: 0 };
+    const subs = (CONFIG.SUBJECTS || Object.keys(SUBJECTS)).filter((k) => SUBJECTS[k]);
+    const used = {}; (D.results || []).forEach((r) => { const k = Object.keys(SUBJECTS).find((x) => SUBJECTS[x] === r.tab); if (k) used[k] = (used[k] || 0) + 1; });
+    const firstSkill = g.skills[0] && typeInfo(g.skills[0]).subject;
+    const subj = edit.subj || firstSkill || (DASH.subject && Object.keys(SUBJECTS).find((k) => SUBJECTS[k] === DASH.subject)) || Object.keys(used).sort((a, b) => used[b] - used[a])[0] || subs[0];
+    const subjSel = el('select', { style: 'width:auto' }, ...subs.map((k) => el('option', { value: k }, SUBJECTS[k]))); subjSel.value = subj;
+    subjSel.onchange = () => { edit.subj = subjSel.value; edit({ ...g, title: title.value, skills: [] }); };
+    const types = QUESTION_TYPES.filter((t) => TEMPLATES[t.id] && t.subject === subj && !/^Practice Test/.test(t.section));
+    const secs = [...new Set(types.map((t) => t.section))].sort(secSort), chosen = new Set(g.skills);
+    const title = el('input', { type: 'text', value: g.title, placeholder: 'For example: Chapter 7 test ready', style: 'width:100%' });
+    const due = el('input', { type: 'date', value: g.due ? new Date(g.due).toISOString().slice(0, 10) : '' });
+    const tgt = el('select', { style: 'width:auto' }, el('option', { value: '0.85' }, 'Strong (85% or better)'), el('option', { value: '0.6' }, 'Getting there (60% or better)')); tgt.value = String(g.target >= 0.85 ? 0.85 : 0.6);
+    const pers = [...new Set((D.roster || []).map((r) => r.period))].sort((a, b) => perOrder(a) - perOrder(b)), pBoxes = pers.map((p) => { const c = el('input', { type: 'checkbox' }); c.checked = !g.periods.length || g.periods.includes(p); return [p, c]; });
+    const count = el('strong', {}, String(chosen.size)), secBox = el('div', { style: 'max-height:340px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px' });
+    secs.forEach((sec) => { const ts = types.filter((t) => t.section === sec), d = el('details', {}, el('summary', { style: 'cursor:pointer' }, sec, el('span', { class: 'small' }, ` (${ts.length})`)));
+      const all = el('a', { href: '#', class: 'small', style: 'margin-left:8px;color:var(--accent)' }, 'all'); all.onclick = (e) => { e.preventDefault(); ts.forEach((t) => chosen.add(t.id)); d.querySelectorAll('input').forEach((c) => (c.checked = true)); count.textContent = chosen.size; };
+      d.firstChild.append(all);
+      ts.forEach((t) => { const c = el('input', { type: 'checkbox' }); c.checked = chosen.has(t.id); c.onchange = () => { c.checked ? chosen.add(t.id) : chosen.delete(t.id); count.textContent = chosen.size; }; d.append(el('label', { style: 'display:flex;gap:8px;align-items:center;font-weight:400;margin:2px 0 2px 14px' }, c, t.label)); });
+      if (ts.some((t) => chosen.has(t.id))) d.open = true; secBox.append(d); });
+    const save = el('button', { class: 'btn', type: 'button', style: 'margin:0' }, g.id ? 'Save changes' : 'Make this goal');
+    save.onclick = async () => { const goal = { id: g.id, title: title.value.trim(), skills: [...chosen], target: +tgt.value, due: due.value ? new Date(due.value + 'T23:59').getTime() : 0, periods: pBoxes.length && pBoxes.every(([, c]) => c.checked) ? [] : pBoxes.filter(([, c]) => c.checked).map(([p]) => p) };
+      if (!goal.title || !goal.skills.length) { msg.textContent = 'Give the goal a title and pick at least one skill.'; return; }
+      save.disabled = true; const r = await setupPost('goalSave', { goal }).catch(() => null); save.disabled = false;
+      if (r && r.ok) { D.goals = r.goals; form.innerHTML = ''; msg.textContent = 'Saved. Students see it on their grades page.'; drawList(); } else msg.textContent = r && /unknown/i.test(r.error || '') ? 'Your Sheet’s script is still updating to add goals (within about 10 minutes).' : 'Couldn’t save. Try again.'; };
+    form.append(el('div', { class: 'card' }, el('label', {}, 'Goal'), title, el('label', {}, 'Subject'), subjSel, el('label', {}, 'Level'), tgt, el('label', {}, 'Due (optional)'), due,
+      pers.length > 1 ? el('div', {}, el('label', {}, 'Periods'), el('div', { style: 'display:flex;gap:12px;flex-wrap:wrap' }, ...pBoxes.map(([p, c]) => el('label', { style: 'display:flex;gap:6px;align-items:center;font-weight:400' }, c, p)))) : '',
+      el('label', {}, 'Skills (', count, ' chosen)'), secBox, el('div', { style: 'margin-top:10px;display:flex;gap:10px' }, save, el('button', { class: 'btn secondary', type: 'button', style: 'margin:0', onclick: () => { form.innerHTML = ''; } }, 'Cancel'))));
+  };
+  app.append(el('div', { class: 'card' }, el('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, back, el('button', { class: 'btn', type: 'button', style: 'margin:0', onclick: () => edit(null) }, '＋ New goal')),
+    el('p', { class: 'small', style: 'margin:8px 0' }, 'A goal is a list of skills students should get to a level, like “Strong on 7.1–7.5 by Friday.” Students see it as a checklist with a progress bar (and practice links) on their grades page; you see who’s done in the Skill grid. Progress counts graded work turned in.'), msg, list), form);
+  drawList();
+}
+// the student's goals checklist (top of My assignments & grades)
+function stuGoalsCard(goals, items) {
+  if (!goals || !goals.length) return null;
+  const rows = []; items.forEach((x) => (x.tries || []).forEach((t) => rows.push({ period: 'me', name: 'me', title: x.title, set: t.set, detail: t.detail, pct: t.pct, t: t.t, score: t.score, total: t.total })));
+  const mine = skillTable(rows)[who('me', 'me')] || {};
+  const card = el('div', { class: 'card', style: 'border-left:4px solid var(--accent,#692b31)' });
+  goals.forEach((g) => {
+    const ids = g.skills.filter((id) => TEMPLATES[id]), done = ids.filter((id) => skillLevel(mine[id], g.target) === 'strong');
+    const pct = ids.length ? done.length / ids.length : 0;
+    card.append(el('div', { style: 'margin:0 0 10px' }, el('div', { style: 'display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap' }, el('strong', {}, '🎯 ' + g.title), el('span', { class: 'small' }, `${done.length} of ${ids.length} skills${g.due ? ' · due ' + new Date(g.due).toLocaleDateString([], { month: 'short', day: 'numeric' }) : ''}`)),
+      el('div', { style: 'height:12px;background:#eee;border-radius:6px;overflow:hidden;margin:6px 0' }, el('div', { style: `height:100%;width:${Math.round(100 * pct)}%;background:${pct >= 1 ? '#2e7d32' : '#c9a227'}` })),
+      el('details', {}, el('summary', { class: 'small', style: 'cursor:pointer' }, pct >= 1 ? '🎉 Goal met! See the skills' : 'See the skills and practice'),
+        ...ids.map((id) => { const c = mine[id], ok = skillLevel(c, g.target) === 'strong', I = typeInfo(id);
+          return el('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:4px 0;border-bottom:1px solid var(--line)' }, el('span', { style: `font-weight:700;color:${ok ? '#2e7d32' : '#c0392b'}` }, ok ? '✓' : '○'),
+            el('span', { style: 'flex:1;min-width:200px' }, I.label, el('span', { class: 'small', style: 'margin-left:6px' }, c ? `${pctT(c.pts / c.n)} of ${c.n}` : 'not yet')), ok ? '' : practiceBtn([[id, 3]], 'Practice: ' + I.label, I.subject)); }))));
+  });
+  card.append(el('p', { class: 'small', style: 'margin:0' }, `A skill counts when you get ${goals[0].target >= 0.85 ? '85%' : '60%'} or better on it in assignments you turn in. Practice helps you get there.`));
+  return card;
 }
 
 /* ---------- 🖨 Study guide with solutions ----------
@@ -39411,6 +39577,7 @@ function detailTypes(qs) {
   return runs.length ? ' · types ' + runs.map(([id, n]) => (n > 1 ? `${id}*${n}` : id)).join(',') : '';
 }
 async function send(pts, resend) {
+  if (REVIEW) { practiceLogSend(pts); return; }
   const sub = state.submitted;
   if (sendingFor === state.key) return; sendingFor = state.key;
   try { await sendNow(pts, resend); } finally { sendingFor = null; }
@@ -39952,8 +40119,9 @@ async function liveScreen() {
 
 function dashRender() {
   const D = DASH.data; app.innerHTML = '';
-  app.append(el('div', { class: 'card', style: 'display:flex;gap:12px;align-items:center;flex-wrap:wrap' }, el('button', { class: 'btn', type: 'button', style: 'margin-top:0', onclick: liveScreen }, '🟢 Live class'),
+  app.append(el('div', { class: 'card', style: 'display:flex;gap:12px;align-items:center;flex-wrap:wrap' }, el('button', { class: 'btn', type: 'button', style: 'margin-top:0', onclick: liveScreen }, '🟢 Live class'), el('button', { class: 'btn secondary', type: 'button', style: 'margin-top:0', onclick: () => skillGridScreen() }, '🧩 Skill grid'), el('button', { class: 'btn secondary', type: 'button', style: 'margin-top:0', onclick: () => goalsScreen() }, '🎯 Skill goals'),
     el('span', { class: 'small' }, 'See who’s working right now, question by question, and who needs help.')));
+  if (!DASH.title && !DASH.student && D.practice) { const mark = app.lastChild; setTimeout(() => { if (mark && mark.isConnected && !DASH.title && !DASH.student) app.append(practiceReportCard()); }, 0); }
   const all = D.results;
   const tabs = [...new Set(all.map((r) => r.tab))].filter((t) => t !== 'ACT Practice').sort();
   const periods = [...new Set([...all.map((r) => r.period), ...D.progress.map((p) => p.period), ...D.roster.map((r) => r.period)])].filter(Boolean).sort((a, b) => perOrder(a) - perOrder(b));
@@ -44045,6 +44213,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-16', text: 'Three new IXL-style tools on the Results dashboard. 🧩 Skill grid: every student in a period against every skill in a chapter, green/yellow/red, with a practice link for the students who are struggling on a skill. 🏠 At-home practice: who practiced on their own (ACT page, Try another, My skills, Missed questions), how many questions and minutes, ungraded. 🎯 Skill goals: pick skills and a level (“Strong on 7.1–7.5 by Friday”); students see a checklist with a progress bar on their grades page, and you see who’s done in the Skill grid.' },
   { date: '2026-12-15', text: 'A 🎯 ACT Math practice link now sits next to “See all my assignments and grades” (on the start screen and after turning in) and at the top of the students’ grades page.' },
   { date: '2026-12-15', text: 'Students can practice for the ACT on their own: post your practice page address with ?actprep=1 on the end in Classroom (it’s also a button on their Lesson library tab). They get the two full practice tests (45 questions, 50 minutes, with an estimated ACT math score and topic breakdown), a 10-question quick quiz that’s different every time, and practice by topic with hints and worked examples. None of it is graded or sent to you.' },
   { date: '2026-12-14', text: 'Build an assignment: a counter in the bottom-right corner now shows how many questions you’ve selected, and stays in view while you scroll through the chapters.' },
@@ -44213,6 +44382,7 @@ function helpScreen(open) {
       P('Or click ', B('Copy link'), ' and paste it into a Classroom assignment yourself. Either way, scores come back to your gradebook and the best attempt is posted to Classroom.')]],
     ['results', '5. See results', [
       OL(['Open the ', B('Results dashboard'), ' tab. Search by assignment or student (for example ', el('i', {}, '7.3'), ' or ', el('i', {}, 'Smith'), ').'],
+        [B('🧩 Skill grid'), ' (top of the Results dashboard): one period’s students against a chapter’s skills, green/yellow/red from everything turned in. Click a skill for the students who aren’t strong yet and an ungraded practice link for them. ', B('🎯 Skill goals'), ': pick skills and a level; students see a checklist and progress bar on their grades page, and the Skill grid shows who’s done. ', B('🏠 At-home practice'), ' (bottom of the dashboard): who practiced on their own and how much, ungraded.'],
         [B('🟢 Live class'), ' (top of the Results dashboard): during class, see every student in the period you’re teaching, a colored box for each question (green right, yellow missed and still trying, red out of tries), and who needs help (red, at the top) or has gone idle (⏸). For a mastery assignment it shows each student’s SmartScore and their last answers. It refreshes every 20 seconds.'],
         ['Click an assignment to see each student’s score and which questions the class missed. ', B('Red bars are the ones to reteach.')],
         ['Click a student for their history and a printable progress report. Pick a period to print reports for the whole class.'],
