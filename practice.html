@@ -40068,7 +40068,34 @@ function dashRange() {
   if (DASH.range === 'year') return [semSpan(now.fall ? now : semPrev(now))[0], Infinity];
   return null; // a number of days: the Sheet already sent only those
 }
+// ✂ split a link's question list in two by question count (a type with several questions can be split between the parts)
+function splitMix(mix) {
+  const toks = mix.split('_').map((t) => t.split('.')).filter((t) => +t[1] > 0);
+  const total = toks.reduce((a, t) => a + +t[1], 0); if (total < 2) return null;
+  const n1 = Math.ceil(total / 2), A = [], B = []; let used = 0;
+  toks.forEach((t) => { const n = +t[1], take = Math.max(0, Math.min(n, n1 - used)); used += take;
+    if (take) A.push([t[0], take, ...t.slice(2)].join('.')); if (n - take) B.push([t[0], n - take, ...t.slice(2)].join('.')); });
+  return { a: A.join('_'), b: B.join('_'), n1, n2: total - n1 };
+}
+// Results: “<test> – Both parts” for tests split with ✂ (each student's best try on each part, added together)
+function bothParts(results) {
+  const parts = {}, totals = {};
+  results.forEach((r) => { const m = /^(.*) – Part ([12])$/.exec(r.title || ''); if (!m || !r.total) return;
+    const k = `${r.period}|${r.name.toLowerCase()}|${m[1]}`, P = (parts[k] = parts[k] || { r, base: m[1], p: {} });
+    const old = P.p[m[2]]; if (!old || r.score / r.total > old.score / old.total) P.p[m[2]] = r;
+    totals[m[1] + '|' + m[2]] = Math.max(totals[m[1] + '|' + m[2]] || 0, r.total); });
+  const out = [];
+  Object.values(parts).forEach((P) => {
+    const a = P.p[1], b = P.p[2], ta = a ? a.total : totals[P.base + '|1'], tb = b ? b.total : totals[P.base + '|2'];
+    if (!ta || !tb) return; // nobody has turned in the other part yet
+    const score = (a ? a.score : 0) + (b ? b.score : 0), total = ta + tb;
+    out.push({ ...(a || b), t: Math.max(a ? a.t : 0, b ? b.t : 0) + 1, title: P.base + ' – Both parts', score: Math.round(score * 100) / 100, total, pct: Math.round((100 * score) / total) / 100,
+      detail: '', minutes: (a ? a.minutes : 0) + (b ? b.minutes : 0), away: (a ? a.away : 0) + (b ? b.away : 0), version: '', set: '', work: '', classroom: '', both: a && b ? 2 : 1 });
+  });
+  return results.concat(out);
+}
 function dashSet(g) {
+  if (g && g.ok && g.results && !g.results.some((r) => r.both)) g = { ...g, results: bothParts(g.results) };
   DASH.raw = g; const R = dashRange();
   if (!R || !g || !g.ok) { DASH.data = g; return; }
   const inR = (x) => { const t = Number(x && (x.t || x.at)) || 0; return !t || (t >= R[0] && t < R[1]); };
@@ -40130,7 +40157,7 @@ async function dashReset(s, btn) {
   } catch (e) { btn.disabled = false; btn.textContent = 'Try again'; }
 }
 // teacher override: mark a question right (or undo it) on one submission
-const adjustBtn = (r) => el('button', { class: 'btn secondary', type: 'button', style: 'margin-top:0;padding:5px 12px;font-size:14px', title: 'Mark a question correct', onclick: () => dashAdjust(r) }, '✎ Grade');
+const adjustBtn = (r) => r.both ? '' : el('button', { class: 'btn secondary', type: 'button', style: 'margin-top:0;padding:5px 12px;font-size:14px', title: 'Mark a question correct', onclick: () => dashAdjust(r) }, '✎ Grade');
 function dashAdjust(r) {
   const old = document.getElementById('dashAdj'); if (old) old.remove();
   const labels = dashLabels(r.set || ''), list = el('div', {}), msg = el('p', { class: 'small', style: 'min-height:20px;margin:8px 0 0' });
@@ -40167,7 +40194,7 @@ function dashAdjust(r) {
   }
   draw(); document.body.append(box);
 }
-const resetBtn = (s) => el('button', { class: 'btn secondary', type: 'button', style: 'margin-top:0;padding:5px 12px;font-size:14px', onclick: (e) => dashReset(s, e.target) }, 'Reset');
+const resetBtn = (s) => s && (s.both || (s.best && s.best.both) || / – Both parts$/.test(s.title || '')) ? '' : el('button', { class: 'btn secondary', type: 'button', style: 'margin-top:0;padding:5px 12px;font-size:14px', onclick: (e) => dashReset(s, e.target) }, 'Reset');
 // ⏸ Pause / ▶ Resume for an assignment (its set key comes from students' saved work)
 function pauseControls(title, wip) {
   const D = DASH.data, sets = [...new Set(D.progress.filter((p) => p.title === title).map((p) => p.set).filter(Boolean))];
@@ -44487,6 +44514,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-17', text: 'Build an assignment: new ✂ Split into 2 parts (under the student link). It makes a Part 1 link with the first half of the questions and a Part 2 link with the rest, for semester tests that take two class periods. Results adds “<test> – Both parts” with each student’s combined score.' },
   { date: '2026-12-16', text: 'Build an assignment: new 🔁 Test corrections. Open a test in the builder (or paste its Classroom link there) and copy its corrections link. Each student gets new versions of only the questions they missed; each one they get right earns back 25–100% (you pick) of the points they lost. Results shows the new test score, ready for your gradebook.' },
   { date: '2026-12-16', text: 'Classes & roster: a new 🗓 Starting a new semester checklist (new Classroom classes, refresh the roster, move students, nicknames, accommodations, code slips), with a button for each step. Results dashboard: the Show menu now picks This semester, Last semester, or Whole school year (it starts on this semester; nothing is deleted).' },
   { date: '2026-12-16', text: '📄 Review beside the test, “Their own completed review”: students now also see their Show-your-work lines (as they typed them) and anything they drew, on the figures and on the work pad, for every question.' },
@@ -44653,6 +44681,7 @@ function helpScreen(open) {
         [B('Find a topic: '), 'type it in the search box above the list of question types (for example, “vertical and horizontal lines” or “9.4”). Only the matching question types show; clear the box to see everything again.'],
         ['Choose the settings above the list: tries per question, attempts, ', B('Lockdown mode'), ' (for tests), ', B('Homework help'), ' (hints, worked examples, videos, TI-Nspire steps, AI mistake help, and notes — pick any of them, and leave it off for tests), and the Desmos calculator.'],
         [B('📄 Review beside the test'), ' (Build an assignment): paste the review’s student link and pick what students see: their own completed review (answers marked ✓/✗, their typed work and drawings; the worked solutions too if they turned it in), their version with answers and worked solutions, or the questions only. They open it with the 📄 Review button; it sits beside the test, and Lockdown mode doesn’t count it as leaving. Nothing on the review side is graded or saved.'],
+        [B('✂ Split into 2 parts'), ' (Build an assignment, under the student link): makes a Part 1 link (the first half of the questions) and a Part 2 link (the rest). Results shows each part, plus “<test> – Both parts”: each student’s best try on each part added together (a part they haven’t done counts as 0 until they do).'],
         [B('🔁 Test corrections'), ' (Build an assignment, under the student link): after a test, paste the test’s Classroom link (it’s filled in when you open the test in the builder), pick how much they earn back (25–100% of the missed points), and post the corrections link. Each student gets new versions of only the questions they missed. Results lists it as “<test> – Corrections” with each student’s new test score. A student who hasn’t turned in the test is told to do that first.'],
         [B('🗓 New semester'), ': Classes & roster has a checklist of what to do when a semester starts, with a button for each step. The Results dashboard’s Show menu picks This semester (the default), Last semester, Whole school year, or the last 30 or 90 days. Fall is July–December and spring is January–June; other semesters’ results are only hidden, never deleted.'],
         [B('⏸ Pause it'), ' (an assignment on the Results dashboard): locks out everyone who hasn’t turned it in, at school or at home, until you unlock them (Unlock in the Locked list, or your PIN on their Chromebook). Pick a period first to pause just that period. ▶ Resume for everyone undoes it.'],
@@ -45919,6 +45948,24 @@ function builder() {
     el('label', {}, 'With the answer key and solutions'), shareA, copyOf(shareA, 'Copy link with answers'),
     el('label', { style: 'margin-top:10px' }, 'Questions only (no answers)'), shareQ, copyOf(shareQ, 'Copy questions-only link'),
     el('p', { class: 'small' }, 'Don’t post these in Google Classroom. A student who adds “view” to their own link gets nothing; the share links have a code made from your settings.'));
+  // ✂ Split into 2 parts (semester tests that span two class periods, or a break like breakfast or lunch)
+  const splitA = el('input', { type: 'text', readonly: '', style: 'width:100%' }), splitB = el('input', { type: 'text', readonly: '', style: 'width:100%' });
+  const splitNote = el('div', { class: 'small', style: 'margin:4px 0 8px' });
+  const splitUpd = () => {
+    splitA.value = splitB.value = ''; splitNote.textContent = '';
+    let u; try { u = new URL(linkIn.value); } catch { return; } const mix = u.searchParams.get('mix'); if (!mix) return;
+    const sp = splitMix(mix); if (!sp) { splitNote.textContent = 'Pick at least 2 questions to split them.'; return; }
+    const title = u.searchParams.get('title') || 'Test';
+    const part = (m, k, from) => { const t = new URL(u.toString()); t.searchParams.set('mix', m); t.searchParams.set('title', `${title} – Part ${k}`.slice(0, 80)); t.searchParams.delete('id');
+      const pv = picksOf(u.searchParams) || {}, shuffled = u.searchParams.get('order') && u.searchParams.get('order') !== 'fixed', np = {}; t.searchParams.delete('pv');
+      if (!shuffled) { Object.entries(pv).forEach(([i, v]) => { const j = +i - from; if (j >= 0 && j < (k === 1 ? sp.n1 : sp.n2)) np[j] = v; }); const pt = picksText(np); if (pt) t.searchParams.set('pv', pt); }
+      return t.toString(); };
+    splitA.value = part(sp.a, 1, 0); splitB.value = part(sp.b, 2, sp.n1);
+    splitNote.textContent = `Part 1: questions 1–${sp.n1} · Part 2: questions ${sp.n1 + 1}–${sp.n1 + sp.n2}. Results also shows “${title} – Both parts” with each student’s combined score.`;
+  };
+  const splitBox = el('details', { style: 'margin-top:10px' }, el('summary', {}, '✂ Split into 2 parts'),
+    el('p', { class: 'small' }, 'For a test that takes two class periods: Part 1 is the first half of these questions and Part 2 is the rest. Post both links (Part 2 when it’s time). Everything else about the assignment stays the same.'),
+    splitNote, el('label', {}, 'Part 1 link'), splitA, copyOf(splitA, 'Copy Part 1 link'), el('label', { style: 'margin-top:10px' }, 'Part 2 link'), splitB, copyOf(splitB, 'Copy Part 2 link'));
   // 🔁 Test corrections link for this assignment
   const fixIn = el('input', { type: 'text', readonly: '', style: 'width:100%' });
   const fixSrc = el('input', { type: 'text', placeholder: 'Paste the test’s student link from Google Classroom', style: 'width:100%' }); let fixSrcTyped = false;
@@ -45952,8 +45999,8 @@ function builder() {
     classroomAssignBox(() => linkIn.value, () => titleIn.value.trim() || 'Custom Practice', () => built()),
     el('p', { class: 'small', style: 'margin-top:14px' }, tryLink, ' · ', keyLink, ' · ', el('a', { href: '#', onclick: (e) => { e.preventDefault(); const k = linkIn.value && registerCustomUrl(linkIn.value); if (k) { printScreen(k); window.scrollTo(0, 0); } } }, 'Print it')),
     el('details', { style: 'margin-top:10px' }, el('summary', { class: 'small' }, 'Make it a permanent menu item (optional)'),
-      el('p', { class: 'small' }, 'Paste this line inside SETS near the top of practice.html to add it to the assignment menu:'), codeOut), shareBox, fixBox);
-  app.append(out);
+      el('p', { class: 'small' }, 'Paste this line inside SETS near the top of practice.html to add it to the assignment menu:'), codeOut), shareBox, splitBox, fixBox);
+  app.append(out); try { fixUpd(); } catch {} try { splitUpd(); } catch (e) { console.warn(e); }
   [titleIn, subjSel, orderSel, retriesIn, checksIn, attemptsIn, leaveIn, bonusPctIn].forEach((x) => x.addEventListener('input', update));
   lockIn.addEventListener('change', update); masterySel.addEventListener('change', update);
   sameIn.addEventListener('change', () => { sameShortShow(); update(); }); sameShortIn.addEventListener('change', update);
@@ -46072,6 +46119,7 @@ function builder() {
     const url = location.origin + location.pathname + '?' + q.toString();
     linkIn.value = url; tryLink.href = url + '&preview=1'; keyLink.href = url + '&teacher=1'; shareA.value = shareLink(url, true); shareQ.value = shareLink(url, false);
     try { fixUpd(); } catch {}
+    try { splitUpd(); } catch {}
     if (changedNow && editId) { clearTimeout(remTimer); remTimer = setTimeout(() => rememberAssignment(url, title, subjSel.value, editId), 2500); } // your list keeps the edited version
     const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'custom';
     codeOut.textContent = `'${slug}': { subject: '${subjSel.value}', title: '${title.replace(/'/g, "\\'")}', items: [${[...items.map(([id, n, f]) => `['${id}', ${n}${f === 'fr' ? ", 'fr'" : ''}]`), ...bItems.map(([id, n, f]) => `['${id}', ${n}, '${f}', 'b']`)].join(', ')}]${orderSel.value === 'mixed' ? ', shuffle: true' : ''}${nBonus && bp !== 5 ? `, bonusPct: ${bp}` : ''}${rt ? `, retries: ${rt}` : ''}${rt && ck > 1 ? `, checks: ${ck}` : ''}${at > 1 ? `, attempts: ${at}` : ''}${lockIn.checked ? '' : ', lockdown: false'}${sameIn.checked ? ', same: true' : ''}${helpNow() ? (helpNow() === 'henvca' ? ', hints: true' : `, hints: '${helpNow()}${helpNow().includes('e') && !helpNow().includes('v') ? '-' : ''}'`) : ''}${desmosIn.checked ? ', desmos: true' : ''}${shareIn.checked ? ', shareWork: true' : ''}${at > 1 && redoSel.value === 'missed' ? ", redo: 'missed'" : ''} },`;
