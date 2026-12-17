@@ -40267,7 +40267,7 @@ const dashCache = { // the last dashboard load, on this computer only (the dashb
 let dashTimer = null;
 function dashWatch() {
   clearInterval(dashTimer);
-  // every 30 seconds, a quick check (just who is locked out right now); the full results reload only when that changes
+  // every 30 seconds, a quick check (who is locked out, and who has turned something in); the full results reload only when that changes
   let lastFrozen = null;
   const full = async () => {
     const res = await fetch(CONFIG.SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'dashboard', password: dashPw.get(), days: DASH.days }) });
@@ -40282,8 +40282,13 @@ function dashWatch() {
       const res = await fetch(CONFIG.SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'live', password: dashPw.get(), hours: 12 }) });
       const g = await res.json();
       if (!g || !g.ok) return; // (a Sheet script from before Live class: it updates itself within about 10 minutes)
-      const now = (g.rows || []).filter((r) => r.frozen).map((r) => r.key).sort().join('|');
-      if (lastFrozen !== null && now !== lastFrozen) await full();
+      const now = (g.rows || []).filter((r) => r.frozen).map((r) => r.key).sort().join('|') + '#' + (g.rows || []).filter((r) => r.submitted).map((r) => r.key + ':' + r.t).sort().join('|');
+      if (lastFrozen !== null && now !== lastFrozen) {
+        const f = document.activeElement; // don't redraw while the teacher is typing or picking (try again in 30 seconds)
+        if (f && /^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName) && app.contains(f)) return;
+        if (document.querySelector('#app dialog[open], #app details.dash-open')) return;
+        await full();
+      }
       lastFrozen = now;
     } catch {}
   }, 30000);
@@ -44514,6 +44519,7 @@ function lpPrintBtn(key, x, attrs, label) {
    subjects (optional) limits a note to teachers who have one of those subjects. Notes a teacher hasn't seen are
    shown on their Teacher tools home page until they click "Got it" (remembered on that computer). */
 const WHATS_NEW = [
+  { date: '2026-12-17', text: 'Results dashboard: new scores now show up by themselves. While it’s open, it checks every 30 seconds and reloads when someone turns something in (or gets locked or unlocked).' },
   { date: '2026-12-17', text: 'Build an assignment: new ✂ Split into 2 parts (under the student link). It makes a Part 1 link with the first half of the questions and a Part 2 link with the rest, for semester tests that take two class periods. Results adds “<test> – Both parts” with each student’s combined score.' },
   { date: '2026-12-16', text: 'Build an assignment: new 🔁 Test corrections. Open a test in the builder (or paste its Classroom link there) and copy its corrections link. Each student gets new versions of only the questions they missed; each one they get right earns back 25–100% (you pick) of the points they lost. Results shows the new test score, ready for your gradebook.' },
   { date: '2026-12-16', text: 'Classes & roster: a new 🗓 Starting a new semester checklist (new Classroom classes, refresh the roster, move students, nicknames, accommodations, code slips), with a button for each step. Results dashboard: the Show menu now picks This semester, Last semester, or Whole school year (it starts on this semester; nothing is deleted).' },
